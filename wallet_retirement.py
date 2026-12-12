@@ -377,6 +377,22 @@ def cancellation_visibility(raw,sources):
     if not sources:return False,'No connected matching private-key wallet is visible. Watch-only copies cannot restore deleted signing keys.'
     return True,''
 
+def restore_status(hub,root,node,state=None):
+    """Availability of an original on this exact Agent, without trusting cached names."""
+    from nodes import DISCONNECT_SECONDS
+    state=state if state is not None else hub.read()
+    connected=any(c['node_id']==node and hub.registry.clock()-c['seen']<DISCONNECT_SECONDS for c in list(hub.registry.connections.values()))
+    if not connected:return {'connected':False,'can_restore':False,'restore_block_reason':'Node offline'}
+    rows=[v for v in state['requests'].values() if v.get('kind')=='wallet_retire' and v.get('proposal',{}).get('operation_id')==root['proposal'].get('operation_id')]
+    deleted=latest_delete(rows,node)
+    if (deleted or {}).get('result',{}).get('wallet_deleted'):
+        return {'connected':True,'can_restore':False,'restore_block_reason':'Original wallet already deleted'}
+    inv=hub.inventories.get(node,{})
+    if not loaded_inventory(inv):return {'connected':True,'can_restore':False,'restore_block_reason':'Original wallet availability has not been verified'}
+    raw=root['retirement_wallet']
+    original=any(not w.get('extinct') and not w.get('signing_only') and not w.get('archive_id') and not w.get('scanning') and (equivalent(raw,w['raw']) or signing_account(w,{'raw':raw})) for w in inv.get('wallets',[]))
+    return {'connected':True,'can_restore':original,'restore_block_reason':'' if original else 'Original wallet not detected on this node'}
+
 def snapshot(hub,user):
     state=hub.read();result=[];node_names={n['id']:n['hostname'] for n in hub.registry._read()['nodes']};online={c['node_id'] for c in list(hub.registry.connections.values())}
     for key,r in state['requests'].items():
@@ -387,8 +403,8 @@ def snapshot(hub,user):
         if not r['expected_holders'] and not any(w['state']=='pending' for w in rows):continue
         for node,hostname in r['expected_holders'].items():
             row=latest_delete(rows,node)
-            holders.append({'node_id':node,'hostname':node_names.get(node,hostname),'colour':'green' if (row or {}).get('result',{}).get('wallet_deleted') else 'amber' if node in online else 'red','state':row['state'] if row else 'cancelled' if r.get('cancel_requested') else 'waiting_node','message':row.get('message','') if row else 'Waiting for verified preservation before local deletion approval.','archive_verified':any(w['proposal']['phase']=='preserve' and w.get('archive_checked') and w['state']=='complete' for w in rows),'wallet_deleted':bool((row or {}).get('result',{}).get('wallet_deleted')),'cancel_requested':bool((row or {}).get('cancel_requested'))})
-        archives=[{'node_id':w['node_id'],'colour':'green' if w.get('archive_checked') else 'amber' if w['node_id'] in online else 'red','hostname':next((n['hostname'] for n in hub.registry._read()['nodes'] if n['id']==w['node_id']),w['node_id']),'wallet':w['proposal']['wallet'],'state':w['state'],'verified':bool(w.get('archive_checked')),'message':w.get('message','')} for w in rows if w['proposal']['phase']=='preserve']
+            holders.append({'node_id':node,'hostname':node_names.get(node,hostname),'colour':'green' if (row or {}).get('result',{}).get('wallet_deleted') else 'amber' if node in online else 'red','state':row['state'] if row else 'cancelled' if r.get('cancel_requested') else 'waiting_node','message':row.get('message','') if row else 'Waiting for verified preservation before local deletion approval.','archive_verified':any(w['proposal']['phase']=='preserve' and w.get('archive_checked') and w['state']=='complete' for w in rows),'wallet_deleted':bool((row or {}).get('result',{}).get('wallet_deleted')),'cancel_requested':bool((row or {}).get('cancel_requested')),**restore_status(hub,r,node,state)})
+        archives=[{'node_id':w['node_id'],'colour':'green' if w.get('archive_checked') else 'amber' if w['node_id'] in online else 'red','hostname':next((n['hostname'] for n in hub.registry._read()['nodes'] if n['id']==w['node_id']),w['node_id']),'wallet':w['proposal']['wallet'],'state':w['state'],'verified':bool(w.get('archive_checked')),'message':w.get('message',''),**restore_status(hub,r,w['node_id'],state)} for w in rows if w['proposal']['phase']=='preserve']
         pending=any(w['state']=='pending' for w in rows)
         problem=next((w['state'] for w in rows if w['state'] in ('denied','cancelled','error')),None)
         available,reason=False,''

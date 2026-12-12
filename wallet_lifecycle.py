@@ -94,12 +94,17 @@ def active_accounts(hub,raw,*,verify=False):
     return found
 
 
-def request_restore(hub,user,key,confirmed):
+def request_restore(hub,user,key,confirmed,node_id=None):
     if confirmed is not True:raise ValueError('Confirm restoration first.')
     with hub.edit() as state:
         r=state['requests'].get(key)
         if not r or r.get('user_id')!=user or not r.get('retirement_wallet') or roots(state).get(r['wallet_id'],(None,))[0]!=key:raise ValueError('No Wallet Server extinction matches this wallet.')
         if r.get('restoration'):return {'restoring':True,'request_hash':key}
+        if node_id is not None:
+            from wallet_retirement import restore_status
+            if node_id not in r['expected_holders']:raise ValueError('No original wallet was assigned to this node for extinction.')
+            available=restore_status(hub,r,node_id,state)
+            if not available['can_restore']:raise ValueError(available['restore_block_reason'])
         r.update(dashboard_extinct=True,cancel_requested=True,cancel_requested_utc=hub.utc())
         r['restoration']={'created_utc':hub.utc(),'accounts':[],'active_seen_utc':None,'state':'pending','stale_nodes':{}}
         for row in state['requests'].values():

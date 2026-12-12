@@ -12,7 +12,46 @@ class DiagnosticLog:
     DAY_BYTES=1024*1024
     def __init__(self,root,clock=time.time):
         self.root=Path(root);self.clock=clock;self.lock=threading.RLock()
+        self.request_samples={}
+        self.workflow_samples={}
         with self.lock:self.prune()
+    def request_timing(self,source,operation,status,started,write_started,interrupted=False,gate_wait=0,reason=None,reference=None):
+        """Record slow handlers and abandoned replies using fixed route labels."""
+        now=time.monotonic()
+        elapsed=now-started
+        if elapsed<3 and not interrupted and reason is None:return
+        if not isinstance(reference,str) or not re.fullmatch('[0-9a-f]{16}',reference):reference=None
+        sample=(source,operation,interrupted,reason,reference)
+        try:
+            with self.lock:
+                if now-self.request_samples.get(sample,float('-inf'))<5:return
+                self.append(source,f'{operation} · status_intended={status} · outcome='
+                            f'{"reply_interrupted" if interrupted else "reply_written"}'
+                            f' · handler_ms={round((write_started-started)*1000)}'
+                            f' · profile_gate_wait_ms={round(gate_wait*1000)}'
+                            f' · write_ms={round((now-write_started)*1000)}'
+                            + (f' · reason={reason}' if reason else '')
+                            + (f' · workflow_ref={reference}' if reference else ''))
+                if len(self.request_samples)>=1024:
+                    self.request_samples.pop(next(iter(self.request_samples)))
+                self.request_samples[sample]=now
+        except OSError:
+            # Do not turn a completed request into a transport failure if
+            # the diagnostic volume cannot be written.
+            pass
+    def workflow_event(self,key,message):
+        """Rate-limit repeated state events, retaining a bounded sample window."""
+        now=time.monotonic()
+        try:
+            with self.lock:
+                if now-self.workflow_samples.get(key,float('-inf'))<30:return
+                self.append('Desktop transaction lifecycle',message)
+                if len(self.workflow_samples)>=1024:
+                    self.workflow_samples.pop(next(iter(self.workflow_samples)))
+                self.workflow_samples[key]=now
+        except OSError:
+            pass
+
     def prune(self):
         cutoff=datetime.fromtimestamp(self.clock(),timezone.utc).date()-timedelta(days=self.DAYS-1)
         if not self.root.exists():return
@@ -50,3 +89,37 @@ class DiagnosticLog:
                     if size>self.DAY_BYTES:file.seek(size-self.DAY_BYTES);file.readline()
                     chunks.append(file.read(self.DAY_BYTES).decode('utf-8',errors='replace'))
             return ''.join(chunks)
+
+
+    def guest_text(self):
+        """Return only projected service events from the fixed rotating Server log."""
+        timestamp = r'[0-9]{2}/[0-9]{2}/[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} UTC'
+        lifecycle = re.compile(
+            r'^(' + timestamp + r') · Desktop transaction lifecycle · '
+            r'(agent_registration|agent_reconnected|agent_disconnected|agent_connection_expired)'
+            r' · node_ref=[0-9a-f]{16}$')
+        service = re.compile(
+            r'^(' + timestamp + r') · Service · Wallet Server '
+            r'(V[0-9]+ Build [0-9]+) listeners ready · pid=[0-9]+$')
+        cutoff = datetime.fromtimestamp(self.clock(),timezone.utc).date()
+        projected = []
+        with self.lock:
+            for day in range(self.DAYS):
+                path = self.root / ('diagnostics-' + (cutoff - timedelta(days=day)).isoformat() + '.log')
+                if path.is_symlink() or not path.is_file():
+                    continue
+                with path.open('rb') as file:
+                    size = file.seek(0, 2)
+                    file.seek(max(0, size - 32768))
+                    for line in reversed(file.read(32768).decode('utf-8', errors='replace').splitlines()):
+                        match = lifecycle.fullmatch(line)
+                        if match:
+                            projected.append(match[1] + ' · ' + match[2])
+                        elif match := service.fullmatch(line):
+                            projected.append(match[1] + ' · Wallet Server ' + match[2] + ' listeners ready')
+                        if len(projected) >= 256:
+                            break
+                if len(projected) >= 256:
+                    break
+        return '\n'.join(['Wallaby Wallet Server · redacted service diagnostics',
+                          *reversed(projected)]) + '\n'

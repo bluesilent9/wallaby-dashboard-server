@@ -1924,7 +1924,7 @@ class WalletOwnership:
                     print(f"  {addr}")
                 print(f"Are these source address(es) owned by {self.taxpayer}?")
             else:
-                print("No supplied wallet matches this incoming transaction and it is not a matched Bitaroo withdrawal.")
+                print("No supplied wallet transfer or exchange purchase matches this Bitaroo deposit." if w.sheet == "Bitaroo" else "No supplied wallet matches this incoming transaction and it is not a matched Bitaroo withdrawal.")
                 print("No source address could be established from the supplied historical record or blockchain transaction.")
                 print(f"Is the sender/source wallet for this transaction owned by {self.taxpayer}?")
 
@@ -1958,8 +1958,8 @@ class HistoryPlanner:
     - Bitaroo withdrawal -> identify it by authoritative BTC quantity/date evidence and
       inspect the corresponding Bitaroo holding episode.
       If the Bitaroo statement proves an intervening Deposit but no matching
-      source-wallet export is supplied, V24 preserves that quantity as an
-      unreconciled lot instead of dropping it from the exchange holding pool.
+      source-wallet export is supplied, ask the source-ownership question before
+      reconstructing its acquisition. An owned source requires its corresponding records.
     - Incoming wallet rows that match an owned Other Exchange buy by exact BTC
       quantity/date -> treat as an original exchange acquisition;
       do not recurse into a missing source wallet.
@@ -3517,7 +3517,6 @@ class Engine:
         self._price_usage_keys = set()
         self.holdings: Dict[str, List[Lot]] = defaultdict(list)
         self.events: List[EventComponent] = []
-        self.review: List[str] = []
         self.processed_wallet: set[Tuple[str, int]] = set()
         self.claimed_wallet_fee_txids: set[str] = set()
         self.validated_wallet: set[Tuple[str, int]] = set()
@@ -3535,8 +3534,6 @@ class Engine:
         # events because the exchange statement is UTC while Bitcoin Core wallet CSVs record
         # the recipient wallet posting date/order.
         self.pending_withdrawals: Dict[Tuple[str, int, int], List[Lot]] = {}
-        self.unreconciled_bitaroo_deposits: set[int] = set()
-        self.unreconciled_disposals: set[Tuple[date, str, str]] = set()
         self.lot_seq = 0
         self.transition_price: Optional[Decimal] = None
         self.transition_applied = False
@@ -3577,21 +3574,18 @@ class Engine:
             return []
         shortfall = max(Decimal("0"), qty - total)
         if shortfall > BTC_EPS and dt >= self.period_start:
-            # Retain full disposal quantity, separating the unknown cost basis.
-            # Otherwise full sale proceeds get incorrectly assigned to fewer BTC.
-            unknown = self.new_lot(dt, shortfall, Decimal("0"), "Missing source quantity", basis_known=False)
-            self.holdings[wallet] = []
-            self.review.append(f"{human_date(dt)} {wallet}: {qb(shortfall)} BTC source quantity is missing; related proceeds excluded pending reconciliation.")
-            return lots + [unknown]
+            raise RuntimeError(
+                f"CGT ledger reconciliation failed on {human_date(dt)} for {wallet}: "
+                f"{reason} requires {qb(qty)} BTC but the traced pool contains {qb(total)} BTC. "
+                "This is a tracing failure, not a determination that records were omitted. No report was produced."
+            )
         if total + BTC_EPS < qty:
             # Historical backtracing is constrained by the supplied Bitaroo/wallet
             # history floor. If an old statement row says the transfer/sale happened,
-            # do not turn the missing pre-floor portion into a target-year review item.
+            # do not turn the missing pre-floor portion into a target-year disposal.
             # The untraced portion simply has no reconstructed cost basis. Any shortfall
             # that actually affects a target-year disposal is surfaced when that target
             # disposal itself is processed.
-            if dt >= self.period_start:
-                self.review.append(f"{human_date(dt)} {reason}: needed {qb(qty)} BTC from {wallet}, but only {qb(total)} BTC is traced.")
             if not allow_short:
                 qty = min(qty, total)
         if total <= BTC_EPS:
@@ -3748,21 +3742,8 @@ class Engine:
             self.events.append(EventComponent(dt,desc,wallet,total,Decimal(0),cost,-cost,'CGT event C1',Decimal(0),'Traced acquisition parcels',notes,total,pool_qty_before,Decimal(0),gross_gain=Decimal(0),gross_loss=cost))
             return
 
-        # Historical Bitaroo deposits with no supplied source wallet are carried
-        # as quantity-only reconciliation lots. Their cost base is unknown, so
-        # the corresponding sale proceeds are excluded from calculated CGT totals
-        # rather than assigning a fictitious zero cost base.
-        unknown_lots = [l for l in lots if not l.basis_known]
-        unknown_qty = sum((l.qty for l in unknown_lots), Decimal("0"))
-        unknown_proceeds = (proceeds * unknown_qty / total) if unknown_qty > BTC_EPS else Decimal("0")
-        if unknown_qty > BTC_EPS:
-            review_key = (dt, wallet, desc)
-            if review_key not in self.unreconciled_disposals:
-                self.unreconciled_disposals.add(review_key)
-                self.review.append(
-                    f"{human_date(dt)} {wallet}: {qb(unknown_qty)} BTC of {desc} traces to a Bitaroo deposit whose source/cost basis is not present in the supplied wallet exports. "
-                    f"The associated sale proceeds of ${qmoney(unknown_proceeds):,.2f} are excluded from the calculated CGT totals pending reconciliation."
-                )
+        if any(not lot.basis_known for lot in lots):
+            raise RuntimeError(f"CGT parcel reconciliation failed for {wallet} on {human_date(dt)}: acquisition basis was not resolved by tracing. No proceeds have been excluded and no report was produced.")
 
         sale_pct_of_pool = total / pool_qty_before if pool_qty_before > BTC_EPS else Decimal("0")
 
@@ -3974,10 +3955,8 @@ class Engine:
         if not w.outgoing or w.fee_known or not w.txid:
             return
         if self.period_start <= w.dt <= self.period_end:
-            self.review.append(
-                f"{human_date(w.dt)} {w.sheet}: network fee for Bitcoin transaction {w.txid} could not be retrieved from the public transaction sources. "
-                "The transfer cannot be fully reconciled until the on-chain fee is available."
-            )
+            raise RuntimeError("CGT reconciliation failed: " + (f"{human_date(w.dt)} {w.sheet}: network fee for Bitcoin transaction {w.txid} could not be retrieved from the public transaction sources. "
+                "The transfer cannot be fully reconciled until the on-chain fee is available.") + " No report was produced.")
 
 
     def move(self, source: str, dest: str, qty: Decimal, dt: date, fee: Decimal = Decimal("0"), desc: str = "Transfer", fee_dt=None):
@@ -4322,17 +4301,22 @@ class Engine:
             self.ownership.planning_wallet_status(name, require_ownership=True)
         return recipient
 
-    def find_wallet_exchange_outgoing(self, qty: Decimal, dt: date) -> Optional[WalletTx]:
+    def find_wallet_exchange_outgoing(self, qty: Decimal, dt: date, deposit_row=None) -> Optional[WalletTx]:
         cands = []
-        for w in self._wallet_rows():
+        # The tracing subset controls parcel replay, not the supplied evidence.
+        # In particular another family member's known wallet must remain visible.
+        for w in (w for rows in self.wallets.values() for w in rows):
             if w.dt > self.period_end:
                 continue
-            if w.ref in self.processed_wallet or not w.outgoing:
+            # A completed movement still proves the deposit source. Validation
+            # must not ask again or create a second acquisition for the same BTC.
+            if not w.outgoing:
                 continue
             match = match_bitaroo_deposit_row(self.reports, w)
             if match is None:
                 continue
             matched_qty, _, dep = match
+            if deposit_row is not None and dep is not deposit_row:continue
             if abs(matched_qty - qty) <= Decimal("0.00000002") and date_close(w.dt, dt):
                 cands.append((date_distance(dep.dt, dt), date_distance(w.dt, dt), w))
         cands.sort(key=lambda x: (x[0], x[1], x[2].sheet, x[2].row_num))
@@ -4645,7 +4629,7 @@ class Engine:
             _, r = ev.payload
             t = self._trade_for(r, "buy")
             if t is None:
-                self.review.append(f"{r.dt} Bitaroo buy {qb(r.amount)} BTC has no matching AUD trade.")
+                raise RuntimeError("CGT reconciliation failed: " + (f"{r.dt} Bitaroo buy {qb(r.amount)} BTC has no matching AUD trade.") + " No report was produced.")
             else:
                 self.add("Bitaroo", self.new_lot(tax_date(r.dt), r.amount, t.aud, "Bitaroo buy", f"{human_date(tax_date(r.dt))} Bitaroo Buy {qb(r.amount)} BTC for ${qmoney(t.aud):,.2f}"))
             return
@@ -4654,7 +4638,7 @@ class Engine:
             _, r = ev.payload
             t = self._trade_for(r, "sell")
             if t is None:
-                self.review.append(f"{r.dt} Bitaroo sale {qb(abs(r.amount))} BTC has no matching AUD proceeds.")
+                raise RuntimeError("CGT reconciliation failed: " + (f"{r.dt} Bitaroo sale {qb(abs(r.amount))} BTC has no matching AUD proceeds.") + " No report was produced.")
             else:
                 proceeds = t.aud
                 # Optional allocation of same-time Bitaroo sell fees.
@@ -4720,7 +4704,7 @@ class Engine:
                 # This is an historical pre-floor quantity gap. Preserve only the
                 # BTC whose cost basis is actually reconstructed from the supplied
                 # Bitaroo statements; do not turn the unavoidable pre-floor gap into
-                # a target-year review item or invent a basis for it.
+                # a target-year disposal or invent a basis for it.
                 pass
 
             if tax_date(r.dt) < self.period_start and abs(r.balance) <= Decimal("0.00010001"):
@@ -4734,10 +4718,8 @@ class Engine:
             key = (recipient.sheet, recipient.row_num, withdrawal_idx)
             moved = self.pending_withdrawals.get(key, [])
             if not moved:
-                self.review.append(
-                    f"{human_date(recipient.dt)} {recipient.sheet}: incoming {qb(recipient.principal)} BTC "
-                    f"from Exchange has no traced Bitaroo parcel."
-                )
+                raise RuntimeError("CGT reconciliation failed: " + (f"{human_date(recipient.dt)} {recipient.sheet}: incoming {qb(recipient.principal)} BTC "
+                    f"from Exchange has no traced Bitaroo parcel.") + " No report was produced.")
                 self.processed_wallet.add(recipient.ref)
                 return
 
@@ -4775,11 +4757,21 @@ class Engine:
         if kind == "bitaroo_deposit_validation":
             _, r = ev.payload
             qty = r.amount
-            source = self.find_wallet_exchange_outgoing(qty, r.dt)
+            source = self.find_wallet_exchange_outgoing(qty, r.dt, deposit_row=r)
             if source is not None:
-                # Validation is separate from movement. The linked wallet ->
-                # Exchange event is what actually credits Bitaroo.
                 self.validated_wallet.add(source.ref)
+                source_status=self.ownership.planning_wallet_status(
+                    source.sheet,require_ownership=True,trace_source=self._trace_source_for_bitaroo_row(r))
+                source_record=getattr(self.ownership,'family_records',{}).get(source.sheet,{})
+                source_owner=getattr(self.ownership,'family_users',{}).get(source_record.get('owner_id')) or ('the receiving owner' if source_status==WalletOwnership.PERSONAL else 'another recorded owner')
+                print(f"Bitaroo source resolved from supplied records: {source.sheet}; owner {source_owner}; transaction {source.txid or 'historical wallet row '+str(source.row_num)}; receipt {self.bitaroo_transaction_reference(r)}; receiving account {self.taxpayer}.")
+                if source_status==WalletOwnership.EXTERNAL and source.ref not in self.processed_wallet:
+                    # The known sender may be outside this owner's parcel graph.
+                    # Credit the actual receipt once, without consuming or charging
+                    # that other owner's holdings or network fee.
+                    self.acquire_from_external_person("Bitaroo",qty,tax_date(r.dt),
+                                                      f"receipt from external wallet {source.sheet}")
+                    self.processed_wallet.add(source.ref)
                 return
 
             other = self.find_other_exchange_buy(qty, r.dt)
@@ -4800,39 +4792,17 @@ class Engine:
                 self.matched_other_exchange_deposits.add(other.ref)
                 return
 
-            # V21 ignored an unmatched Bitaroo Deposit. That is unsafe for a
-            # historical chain: the exchange statement can prove that the BTC
-            # entered Bitaroo even when the corresponding source-wallet export
-            # is absent. The holding pool could therefore be understated, making
-            # a later Bitaroo Withdrawal appear to have no parcel behind it.
-            #
-            # V24 carries such a required deposit as a quantity-only reconciliation
-            # lot. The lot can flow through Bitaroo -> wallet -> Bitaroo normally,
-            # but no AUD cost base is invented. If it eventually reaches a taxable
-            # disposal, the associated proceeds are explicitly excluded pending
-            # cost-basis reconciliation.
             if self.active_bitaroo_rows is not None and id(r) not in self.active_bitaroo_rows:
                 return
-            rid = id(r)
-            if rid not in self.unreconciled_bitaroo_deposits:
-                self.unreconciled_bitaroo_deposits.add(rid)
-                trace = (
-                    f"{human_date(tax_date(r.dt))} Bitaroo deposit {qb(qty)} BTC; "
-                    "source wallet/export not supplied, AUD cost basis unresolved"
-                )
-                self.add(
-                    "Bitaroo",
-                    self.new_lot(
-                        tax_date(r.dt), qty, Decimal("0"),
-                        "Unreconciled Bitaroo deposit",
-                        trace,
-                        basis_known=False,
-                    ),
-                )
-                self.review.append(
-                    f"{human_date(tax_date(r.dt))} Bitaroo Deposit {qb(qty)} BTC has no matching supplied source-wallet transaction. "
-                    "The quantity is carried as an unreconciled historical parcel so later withdrawals/transfers can still be traced, but its AUD cost base has not been inferred."
-                )
+            ordinal = next(i for i, row in enumerate(self.reports.btc_rows, 1) if row is r)
+            receipt = WalletTx("Bitaroo", ordinal, tax_date(r.dt), qty, Decimal("0"), r.balance,
+                               self.bitaroo_transaction_reference(r))
+            print(f"Tracing source of {self.bitaroo_transaction_reference(r)}.")
+            self.ownership.decide_incoming_source(receipt, trace_source=self._trace_source_for_bitaroo_row(r))
+            # Only an explicitly external source reaches this branch. An owned
+            # source stops through the existing missing-wallet question handler.
+            self.acquire_from_external_person("Bitaroo", qty, tax_date(r.dt),
+                                              "Bitaroo deposit from a confirmed external source")
             return
 
         if kind == "wallet_to_exchange":
@@ -5010,11 +4980,9 @@ class Engine:
                 self.add("Bitaroo", self.new_lot(acquired, qty, cost, source, trace))
             return
 
-        self.review.append(
-            f"Target FY {fmt_fy(self.fy_start)} Bitaroo opening balance is {qb(target_start)} BTC, "
+        raise RuntimeError("CGT reconciliation failed: " + (f"Target FY {fmt_fy(self.fy_start)} Bitaroo opening balance is {qb(target_start)} BTC, "
             f"but the traced historical ledger contains {qb(current)} BTC and no explicit opening cost-basis lot was reconstructed. "
-            f"Older history may require manual reconciliation."
-        )
+            f"Older history may require manual reconciliation.") + " No report was produced.")
         self.holdings["Bitaroo"] = []
 
     def run(self):
@@ -5042,7 +5010,7 @@ class Engine:
         for ev in all_events:
             # Process only events inside the requested Financial Year after the
             # historical pre-opening replay. Future FY events must never enter
-            # the target-year calculation or generate review items.
+            # the target-year calculation or request unrelated information.
             if self.period_start <= tax_date(ev.when) <= self.period_end:
                 if resumed and utc_time(ev.when)<scoring_prefix.boundary:continue
                 if scoring_prefix and not saved_prefix and utc_time(ev.when)>=scoring_prefix.boundary:
@@ -5053,50 +5021,6 @@ class Engine:
                 self.process_event(ev)
 
         if scoring_prefix and not saved_prefix:scoring_prefix.save(self)
-
-        # Detect Other Exchange buys that were not corroborated by either a matching
-        # Bitaroo Deposit or an exact BTC/date wallet receipt. The lot is
-        # still retained because the Other Exchange spreadsheet is the source of the
-        # acquisition, but the destination/address needs review.
-        for row in self.other_exchange_rows:
-            if row.dt > self.period_end or not row.buy:
-                continue
-            if row.ref in self.matched_other_exchange_deposits:
-                continue
-            corroborating = [w for values in self.wallets.values() for w in values
-                if w.incoming and w.dt <= self.period_end
-                and self.ownership.wallet_statuses.get(w.sheet) == WalletOwnership.PERSONAL
-                and match_other_exchange_buy_to_wallet_receipt(self.other_exchange_rows, w, max_date=self.period_end) is row]
-            if len(corroborating) == 1:
-                continue
-            if any(
-                note.startswith(f"{human_date(row.dt)} {row.exchange} buy {qb(row.btc)} BTC matched to ")
-                for note in self.other_exchange_match_notes
-            ):
-                continue
-
-            # A historical Other Exchange buy can be corroborated directly by a
-            # Bitaroo Deposit even when that old Bitaroo row was not part of the
-            # target-year dependency graph.  That is exactly what happens when the
-            # purchased BTC entered Bitaroo and was then fully withdrawn before the
-            # requested FY: the dependency planner correctly does not replay that
-            # exhausted old deposit, so its validation event never gets a chance to
-            # populate matched_other_exchange_deposits.  Do not report such a row as
-            # an unmatched destination merely because the corroborating historical
-            # deposit was outside the active dependency slice.
-            destination = self.other_exchange_wallets.get(row.ref, row.exchange)
-            if destination == "Bitaroo" and self._unique_bitaroo_deposit_for_other_exchange(row) is not None:
-                continue
-
-            if row.dt < self.period_start:
-                marker = f"{human_date(row.dt)} {row.exchange} Buy"
-                if not any(marker in note for event in self.events for note in event.notes):
-                    continue
-            self.review.append(
-                f"{human_date(row.dt)} {row.exchange} buy {qb(row.btc)} BTC for "
-                f"{row.currency} {qmoney(abs(row.fiat)):,.2f} was not matched to a Bitaroo Deposit or a wallet receipt. "
-                "The acquisition lot was still recorded from the Other Exchange spreadsheet; verify the destination address/wallet."
-            )
 
         self.events.sort(key=lambda e: (utc_time(e.date), e.description, e.bucket, e.lot_source))
 

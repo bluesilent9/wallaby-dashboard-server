@@ -113,7 +113,10 @@ class FeeService:
         self.refresh_id=uuid.uuid4().hex[:12];started=time.monotonic();self.log('Refresh started.')
         try:
             if self.busy():raise Deferred()
-            nodes=[n for n in RegistryRPC(self.registry).nodes() if n.get('rpc_ready')]
+            # Mempool refresh uses presence only. A public read must not
+            # trigger wallet discovery or sync reconciliation.
+            presence=getattr(self.registry,'presence',self.registry.snapshot)
+            nodes=[n for n in presence()['nodes'] if n.get('connected') and n.get('rpc_ready')]
             if not nodes:raise FeeUnavailable('Connect a Bitcoin Core node through Wallaby Agent for fee estimates.')
             node=next((n for n in nodes if n.get('blockchain',{}).get('state')=='ready'),nodes[0]);service=self;capture_token=[]
             class SelectedRPC(RegistryRPC):

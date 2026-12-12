@@ -157,7 +157,7 @@ def personal_summary(disposals,inputs,fy,price,transition_price):
             factor=(D(1)+D(inputs['cpi_percent'])/100)**(D(months)/12)
             factor=factor.quantize(D('.001'),rounding=ROUND_HALF_UP)
             return cost*max(D(1),factor)
-    engine=Scenario.__new__(Scenario);engine.events=[];engine.period_start=date(fy,7,1);engine.period_end=date(fy+1,6,30);engine.unreconciled_disposals=set();engine.review=[]
+    engine=Scenario.__new__(Scenario);engine.events=[];engine.period_start=date(fy,7,1);engine.period_end=date(fy+1,6,30)
     # Combine dates only when all parcel holding thresholds and CPI quarter are
     # identical. This preserves annual tax maths without building daily reports.
     groups={}
@@ -212,6 +212,10 @@ def evaluate(ctx,value):
     if selected and not any(w['mode']=='lifetime' for w in selected):warnings.append('Only one-year funding is selected. No ongoing salary has been funded for later years.')
     if any(w['smsf'] for w in selected) and inputs['access_age']<65 and not inputs['access_confirmed']:warnings.append('SMSF access before 65 is conditional. Confirm the planned condition of release; the model will otherwise use age 65.')
     if inputs['access_age']<65 and not inputs['access_confirmed']:release=birthday(born,born.year+65)
+    # The distributor is a destination only: its opening balance is never part
+    # of this next-FY projection. All projected funds come from selected sources.
+    if inputs['distribution_id'] and inputs['distribution_id'] in {w['id'] for w in selected}:
+        raise ValueError('The Distributor Wallet must be different from every funding source.')
     # Destination choices only label a calculation. They never create payments.
     for field in ('distribution_id',):
         ident=inputs[field]
@@ -262,8 +266,9 @@ def evaluate(ctx,value):
         net=max(ZERO,gross-tax_total-D(inputs['network_fees_aud'])).quantize(CENT,rounding=ROUND_DOWN)
         if tax_total+D(inputs['network_fees_aud'])>gross:warnings.append('The tax and network fee reserves exceed the funded gross allocation.')
     else:tax_total=None
-    from salary_graph import allocate,divide
+    from salary_graph import allocate,divide,gross_salaries
     allocation=allocate(net,inputs,ctx['users'])
+    gross_salaries(allocation,tax_total)
     own=next((D(p['retained_aud']) for p in allocation['people'] if p['id']==user['id'] and p['retained_aud'] is not None),None)
     asset=allocation['asset_aud'];asset_target=allocation['asset_target_aud'];surplus=allocation['surplus_aud'];salary_shortfall=allocation['salary_shortfall_aud'];equivalents=None;recurring=None
     if net is not None:

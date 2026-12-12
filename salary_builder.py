@@ -1,9 +1,8 @@
-"""Saved per-profile salary planning inputs. No signing, Agent requests or transactions."""
+"""Validate legacy salary data retained for explicit account migration."""
 import json,os
 from pathlib import Path
 from storage import data_directory,storage_lock
 from salary_planning import clean_inputs
-from preferences import FamilyStore
 
 def validate(value,users):
     if not isinstance(value,dict) or set(value)-set(users):raise ValueError('Invalid Salary Builder profile.')
@@ -22,19 +21,3 @@ class SalaryStore:
                 del data[user];self.write(data)
     def write(self,data):
         self.path.parent.mkdir(parents=True,exist_ok=True);tmp=self.path.with_suffix('.tmp');tmp.write_text(json.dumps(data));tmp.chmod(0o600);os.replace(tmp,self.path)
-    def snapshot(self,user):
-        if not FamilyStore(self.config).user(user):raise ValueError('Select a family user first.')
-        with storage_lock(self.config):return self.read().get(user,{'started':False,'revision':0})
-    def change(self,user,action,value=None):
-        if not FamilyStore(self.config).user(user):raise ValueError('Select a family user first.')
-        with storage_lock(self.config):
-            data=self.read();old=data.get(user,{'started':False,'revision':0})
-            if action=='start':row=old if old['started'] else {'started':True,'revision':old['revision']+1,'inputs':clean_inputs({})}
-            elif action=='reset':row={'started':False,'revision':old['revision']+1}
-            elif action=='save':
-                if not old['started'] or value.get('revision')!=old['revision']:raise ValueError('Salary plan changed in another browser. Reopen it before saving.')
-                row={'started':True,'revision':old['revision']+1,'inputs':clean_inputs(value.get('inputs'))}
-            else:raise ValueError('Unknown salary calculation action.')
-            data[user]=row;raw=json.dumps(data)
-            if len(raw)>16*1024*1024:raise ValueError('Salary diagram storage is full.')
-            self.write(data);return row

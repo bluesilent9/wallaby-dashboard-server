@@ -13,6 +13,8 @@ from signed_psbt import decode,utxos,verify_input,validate_upload
 MAX_BYTES=2*1024**3
 MAX_FILES=20000
 ROOTS=('config.cfg','descriptors.cfg','data','templates')
+BITAROO_PRIVATE='.bitaroo-private'
+GUEST_DEVICES='desktop-guest-devices.json'
 
 class ProfileGate:
     """Concurrent ordinary requests; an archive replacement gets exclusive access."""
@@ -62,6 +64,10 @@ def run(args,cwd=None):
 def safe_name(name):
     path=PurePosixPath(name)
     if not name or '\\' in name or '\x00' in name or any(ord(c)<32 for c in name) or path.is_absolute() or any(p in {'','..','.'} for p in name.split('/')) or ':' in name:raise ValueError('Unsafe filename in profile archive.')
+    if (path.parts[0]==BITAROO_PRIVATE or path.parts[:2]==('data',BITAROO_PRIVATE)):
+        raise ValueError('Service-only Bitaroo credentials cannot be imported.')
+    if path.parts[:2]==('data',GUEST_DEVICES):
+        raise ValueError('Device guest enrollments cannot be imported.')
     if path.parts[0] not in (*ROOTS,'profile.json'):raise ValueError('Unexpected file in profile archive.')
     if len(path.parts)>1 and path.parts[0] not in ('data','templates'):raise ValueError('Unexpected profile directory.')
     return path
@@ -110,9 +116,15 @@ def validate(root):
         for w in DescriptorStore(cfg).read()['wallets']:
             clean=clean_wallet(w['raw'])
             if clean['id']!=w.get('id') or clean['name']!=w.get('name'):raise ValueError('Descriptor identity check failed.')
+    auth_state=None
     if (root/'data/password-auth.json').exists():
-        from password_auth import validate as validate_password_auth
-        validate_password_auth(json.loads((root/'data/password-auth.json').read_text()),ids)
+        from password_auth import PasswordAuth, validate as validate_password_auth
+        auth_state=validate_password_auth(PasswordAuth(cfg).read(),ids)
+    from desktop_transaction_draft import DIRECTORY, records as desktop_drafts
+    desktop_drafts(root/'data'/DIRECTORY,
+                   auth_state['server_id'] if auth_state else None,ids)
+    from bitaroo_login_vault import DIRECTORY as LOGIN_VAULTS, records as login_vault_records
+    login_vault_records(root/'data'/LOGIN_VAULTS, auth_state['server_id'] if auth_state else None, ids)
     if (root/'data/address-destinations.json').exists():
         from address_destinations import validate as validate_addresses
         validate_addresses(json.loads((root/'data/address-destinations.json').read_text()))
@@ -154,6 +166,13 @@ def validate(root):
     for key,row in statement_records.read()['accounts'].items():
         if key.removesuffix(':smsf') not in ids:raise ValueError('Unknown saved statement account.')
         statement_records.verify(row)
+    from bitaroo_api_sync import LedgerStore,ready,report_set
+    import tax_core_v107 as core
+    for key,row in LedgerStore(cfg).read()['accounts'].items():
+        if key.removesuffix(':smsf') not in ids:raise ValueError('Unknown Bitaroo ledger account.')
+        if ready(row):
+            try:report_set(core,row)
+            except (ArithmeticError,KeyError,TypeError,ValueError) as exc:raise ValueError('Invalid Bitaroo ledger records.') from exc
     with tempfile.TemporaryDirectory(dir=root,prefix='.verify-') as temp:
         for uid in raw.get('ownership_runs',{}):
             if uid not in ids:raise ValueError('Unknown Ownership profile.')
@@ -195,6 +214,25 @@ def portable_state(stage):
     is a saved working state, independent of named reusable templates.
     """
     data=stage/'data';(data/'password-auth.lock').unlink(missing_ok=True);(data/'salary-builder.json').unlink(missing_ok=True);(data/'mobile-devices.json').unlink(missing_ok=True)
+    sync=data/'bitaroo-sync.json'
+    if sync.exists():
+        from bitaroo_api_sync import LedgerStore
+        ledger=LedgerStore(stage/'config.cfg');state=ledger.read()
+        for row in state['accounts'].values():
+            for k in ('activated','state','message','generation','failures','next_sync','needs_identity'):
+                row.pop(k,None)
+        ledger.write(state)
+    hub=data/'agent-hub.json'
+    if hub.exists():
+        exchange=json.loads(hub.read_text())
+        from desktop_workflow_index import WITHDRAWALS
+        private = ('desktop_preparations','desktop_workflows_v2','desktop_v2_change_cursors',WITHDRAWALS)
+        if any(key in exchange for key in private):
+            for key in private:
+                exchange.pop(key,None)
+            exchange['requests']={k:v for k,v in exchange['requests'].items()
+                                  if not v.get('desktop_preparation') and not v.get('desktop_workflow_v2')}
+            hub.write_text(json.dumps(exchange),encoding='utf-8')
     path=data/'builder-workspaces.json'
     if not path.exists():return
     state=json.loads(path.read_text());tx=state['workspaces'].get('transaction')
@@ -214,14 +252,16 @@ class ProfileArchive:
     def save(self):
         with tempfile.TemporaryDirectory(prefix='.profile-save-',dir=self.config.parent) as folder:
             stage=Path(folder)/'contents';stage.mkdir(mode=0o700)
-            with storage_lock(self.config),FamilyStore(self.config).transaction():
+            from password_auth import PasswordAuth, auth_lock
+            auth=PasswordAuth(self.config)
+            with auth_lock(auth.path),storage_lock(self.config),FamilyStore(self.config).transaction():
                 for name in ROOTS:
                     source=self.config if name=='config.cfg' else self.config.with_name(name)
                     if not source.exists():continue
                     paths=[source] if source.is_file() else list(source.rglob('*'))
                     if source.is_symlink() or any(p.is_symlink() for p in paths):raise ValueError('Profile data cannot contain symbolic links.')
                     for p in paths:
-                        if not p.is_file() or p.name.endswith(('.lock','.tmp')):continue
+                        if not p.is_file() or p.name.endswith(('.lock','.tmp')) or p==self.config.parent/'data'/GUEST_DEVICES:continue
                         relative=Path(name) if source.is_file() else Path(name)/p.relative_to(source);safe_name(relative.as_posix());dest=stage/relative;dest.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(p,dest);dest.chmod(0o600)
             portable_state(stage)
             files={p.relative_to(stage).as_posix():digest(p) for p in stage.rglob('*') if p.is_file()}
@@ -258,18 +298,105 @@ class ProfileArchive:
         if stage is not None:(stage/'data/mobile-devices.json').unlink(missing_ok=True)
         # Stage validation finishes before any live data is moved. Roll back the
         # complete set on an installation error; never mix two family profiles.
-        with tempfile.TemporaryDirectory(prefix='.profile-backup-',dir=self.config.parent) as folder:
+        from password_auth import PasswordAuth, auth_lock
+        auth=PasswordAuth(self.config)
+        from statement_records import statement_access
+        with (auth_lock(auth.path), storage_lock(self.config),
+              statement_access(self.config, exclusive=True),
+              tempfile.TemporaryDirectory(prefix='.profile-backup-',dir=self.config.parent) as folder):
+            if stage is not None:
+                current=auth.read() or {}
+                incoming=PasswordAuth(stage/'config.cfg').read() or {}
+                vaults=current.get('template_vaults',{})
+                if vaults and (current['server_id']!=incoming.get('server_id')
+                               or not vaults.keys() <= incoming.get('template_vaults',{}).keys()):
+                    raise ValueError('This profile would remove an existing account template vault.')
+                for uid,row in vaults.items():
+                    restored=incoming['template_vaults'][uid]
+                    if row['envelope']['vault_id']!=restored['envelope']['vault_id']:
+                        raise ValueError('This profile would replace an unrelated template vault.')
+                old_salary=current.get('salary_plans',{})
+                new_salary=incoming.get('salary_plans',{})
+                if old_salary and (current['server_id']!=incoming.get('server_id') or any(
+                        uid not in new_salary or new_salary[uid]['revision']<row['revision']
+                        or new_salary[uid]['revision']==row['revision'] and new_salary[uid]!=row
+                        for uid,row in old_salary.items())):
+                    raise ValueError('This profile would remove or roll back an encrypted salary plan.')
+                legacy_salary=auth.path.parent/'salary-builder.json'
+                if legacy_salary.exists():
+                    legacy=json.loads(legacy_salary.read_text())
+                    destination=stage/'data/salary-builder.json'
+                    prior=json.loads(destination.read_text()) if destination.exists() else {}
+                    if any(row['started'] and uid not in old_salary and prior.get(uid)!=row
+                           for uid,row in legacy.items()):
+                        raise ValueError('Migrate existing salary plans before replacing this profile.')
+                from desktop_transaction_draft import DIRECTORY, records as desktop_drafts
+                live=desktop_drafts(auth.path.parent/DIRECTORY,current.get('server_id'))
+                restored=desktop_drafts(stage/'data'/DIRECTORY,incoming.get('server_id'))
+                if live and (current['server_id']!=incoming.get('server_id') or any(
+                        uid not in restored or restored[uid][0] < row[0]
+                        or (restored[uid][0]==row[0] and restored[uid]!=row)
+                        for uid,row in live.items())):
+                    raise ValueError('This profile would remove or roll back an existing private draft.')
+                from bitaroo_login_vault import DIRECTORY as LOGIN_VAULTS, records as login_vault_records, validate_restore
+                validate_restore(login_vault_records(auth.path.parent/LOGIN_VAULTS,current.get('server_id')),
+                                 login_vault_records(stage/'data'/LOGIN_VAULTS,incoming.get('server_id')))
+                live_hub=auth.path.parent/'agent-hub.json'
+                if live_hub.exists():
+                    exchange=json.loads(live_hub.read_text())
+                    desktop=exchange.get('desktop_preparations',{})
+                    desktop_v2=exchange.get('desktop_workflows_v2',{})
+                    from desktop_workflow_index import WITHDRAWALS
+                    withdrawals=exchange.get(WITHDRAWALS,{})
+                    if (desktop or desktop_v2 or withdrawals) and current.get('server_id')==incoming.get('server_id'):
+                        target=stage/'data/agent-hub.json'
+                        target.parent.mkdir(mode=0o700,exist_ok=True)
+                        restored=json.loads(target.read_text()) if target.exists() else {
+                            'version':1,'vaults':{},'nodes':{},'requests':{},'exports':{},'receipts':{}}
+                        account_ids={u['id'] for u in FamilyStore(stage/'config.cfg').snapshot()['users']}
+                        restored['desktop_preparations']={}
+                        for key,row in desktop.items():
+                            if key.split(':')[1] not in account_ids:continue
+                            row=dict(row)
+                            row.pop('agent_request',None)
+                            if not row.get('signed_psbt'):row['cancelled']=True
+                            restored['desktop_preparations'][key]=row
+                        if desktop_v2:
+                            from desktop_workflow_v2 import has_possible_approval
+                            restored['desktop_v2_change_cursors']=exchange.get('desktop_v2_change_cursors',{})
+                            restored['desktop_workflows_v2']={}
+                            for key,row in desktop_v2.items():
+                                if key.split(':')[1] not in account_ids:continue
+                                if row.get('compacted'):
+                                    restored['desktop_workflows_v2'][key]=row
+                                    continue
+                                reservation_uncertain=has_possible_approval(row,exchange['requests'])
+                                row=dict(row,routes=[])
+                                if reservation_uncertain:row['reservation_uncertain']=True
+                                if row.get('broadcast'):
+                                    if row['broadcast']['state']=='pending':
+                                        row['broadcast']=dict(row['broadcast'],state='error')
+                                else:
+                                    # A portable restore does not reopen signing or Send.
+                                    row['cancelled']=True
+                                    row.pop('signed_psbt',None)
+                                    row.pop('signed_transaction',None)
+                                restored['desktop_workflows_v2'][key]=row
+                        if withdrawals:
+                            restored[WITHDRAWALS]=withdrawals
+                        target.write_text(json.dumps(restored),encoding='utf-8')
+                        target.chmod(0o600)
             backup=Path(folder);installed=[];moved=[]
-            with storage_lock(self.config):
-                try:
-                    for name in ROOTS:
-                        target=self.config if name=='config.cfg' else self.config.with_name(name)
-                        if target.exists():os.replace(target,backup/name);moved.append((name,target))
-                        if stage is not None and (stage/name).exists():os.replace(stage/name,target);installed.append(target)
-                    FamilyStore(self.config)
-                except BaseException:
-                    for p in installed:
-                        if p.is_dir():shutil.rmtree(p)
-                        else:p.unlink(missing_ok=True)
-                    for name,target in moved:os.replace(backup/name,target)
-                    raise
+            try:
+                for name in ROOTS:
+                    target=self.config if name=='config.cfg' else self.config.with_name(name)
+                    if target.exists():os.replace(target,backup/name);moved.append((name,target))
+                    if stage is not None and (stage/name).exists():
+                        os.replace(stage/name,target);installed.append(target)
+                FamilyStore(self.config)
+            except BaseException:
+                for p in installed:
+                    if p.is_dir():shutil.rmtree(p)
+                    else:p.unlink(missing_ok=True)
+                for name,target in moved:os.replace(backup/name,target)
+                raise

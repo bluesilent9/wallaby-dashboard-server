@@ -30,7 +30,7 @@ class Readiness(unittest.TestCase):
   text=self.reg.log_text();self.assertIn('test_build15.py:',text);self.assertIn('Fixture validation error',text)
 
 class Endpoints(unittest.TestCase):
- def test_builder_guard_is_enforced_server_side_and_ownership_remains_required(self):
+ def test_wallet_builder_guard_and_retired_browser_preparation(self):
   with tempfile.TemporaryDirectory() as d:
    cfg=Path(d)/'config.cfg';store=FamilyStore(cfg);store.save_user('Example','green',revision=0)
    server,sessions=create_server(Path(d)/'cache',0,cfg);sessions.nodes.health.closed=True;t=threading.Thread(target=server.serve_forever,daemon=True);t.start()
@@ -41,7 +41,7 @@ class Endpoints(unittest.TestCase):
     with patch.object(sessions.nodes,'ready_for_builders',return_value=False):
      code,data=post('/api/wallet-builder/discover');self.assertEqual(code,400);self.assertIn('synchronised',data['error'])
     with patch.object(sessions.nodes,'ready_for_builders',return_value=True),patch.object(sessions.nodes.hub.wallet_builder,'discover',return_value={'ok':True}):
-     self.assertEqual(post('/api/builders/wallet/start')[0],200);self.assertEqual(post('/api/wallet-builder/discover'),(200,{'ok':True}));code,data=post('/api/builder/prepare');self.assertEqual(code,400);self.assertIn('Ownership',data['error'])
+     self.assertEqual(post('/api/builders/wallet/start')[0],200);self.assertEqual(post('/api/wallet-builder/discover'),(200,{'ok':True}));code,data=post('/api/builder/prepare');self.assertEqual(code,404);self.assertEqual(data['error'],'Not found')
    finally:server.shutdown();server.server_close();t.join(3)
  def test_invalid_agent_headers_and_unexpected_failures_enter_bounded_log(self):
   with tempfile.TemporaryDirectory() as d:
@@ -49,9 +49,9 @@ class Endpoints(unittest.TestCase):
    def post(headers,body):
     c=http.client.HTTPConnection('::1',server.server_port,timeout=5);c.request('POST','/agent/v1/register',json.dumps(body),headers);r=c.getresponse();out=json.loads(r.read());c.close();return r.status,out
    try:
-    self.assertEqual(post({'Content-Type':'application/json'},{} )[0],403);self.assertIn('loopback Host',reg.log_text())
+    self.assertEqual(post({'Content-Type':'application/json'},{} )[0],403);self.assertIn('agent_registration_rejected · reason=invalid_request',reg.log_text())
     with patch.object(reg,'register',side_effect=RuntimeError('Fixture internal fault')):
-     code,data=post({'Content-Type':'application/json','X-Wallaby-Agent':'1'},{'mac':'02:00:00:00:00:01','hostname':'example','rpc':{'version':1,'methods':[]}});self.assertEqual(code,500);self.assertNotIn('Fixture internal fault',data['error']);self.assertIn('Fixture internal fault',reg.log_text())
+     code,data=post({'Content-Type':'application/json','X-Wallaby-Agent':'1'},{'mac':'02:00:00:00:00:01','hostname':'example','rpc':{'version':1,'methods':[]}});self.assertEqual(code,500);self.assertNotIn('Fixture internal fault',data['error']);self.assertNotIn('Fixture internal fault',reg.log_text());self.assertIn('agent_registration_rejected · reason=internal_failure',reg.log_text())
    finally:server.close()
 
 if __name__=='__main__':unittest.main()

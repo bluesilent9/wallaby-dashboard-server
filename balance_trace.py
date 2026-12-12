@@ -33,9 +33,10 @@ def trace_current_basis(core,engine):
     last_zero=max((i for i,row in enumerate(exchange_rows[:-1]) if abs(row.balance)<=core.BTC_EPS),default=-1)
     seed_exchange=bool(exchange_rows and exchange_rows[-1].balance>core.BTC_EPS)
     for row in (exchange_rows[last_zero+1:] if seed_exchange else []):
-        if row.amount<0:
-            kind='withdrawal' if row.tx_type=='Withdrawal' else 'fee' if row.tx_type=='Withdrawal Fee' else 'sale' if row.sell else None
-            if kind:planner.enqueue_bitaroo(planner.fy_for_date(core.tax_date(row.dt)),row.dt,abs(row.amount),kind,trace_source='Balance Trace')
+        # A last/only deposit can be the entire current holding: trace its
+        # source even when no later sale or withdrawal seeds the episode.
+        kind='deposit' if row.tx_type=='Deposit' and row.amount>0 else 'withdrawal' if row.tx_type=='Withdrawal' and row.amount<0 else 'fee' if row.tx_type=='Withdrawal Fee' and row.amount<0 else 'sale' if row.sell else None
+        if kind:planner.enqueue_bitaroo(planner.fy_for_date(core.tax_date(row.dt)),row.dt,abs(row.amount),kind,trace_source='Balance Trace')
     while planner.wallet_queue or planner.bitaroo_queue:
         planner.process_wallet_queue();planner.process_bitaroo_queue(engine.reports)
     before_replace=core.replace
@@ -103,6 +104,7 @@ def trace_current_basis(core,engine):
 
 def run(core,calculation,joints,snapshot,user,console,emit,client):
     """Cost live holdings for all owners, sharing the existing joint-accounting rules."""
+    snapshot=__import__('wallet_names').calculation_snapshot(snapshot)
     from ownership import apply_ownership
     from family_tax import joint_engine,financial_year
     from watch import watch_wallets

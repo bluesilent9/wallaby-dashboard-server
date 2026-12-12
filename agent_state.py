@@ -43,6 +43,7 @@ def validate(state,users,config=None):
     for ident,row in state['requests'].items():
         if row.get('kind') not in ('wallet_transfer','sign_psbt_partial','broadcast_transaction','wallet_retire','wallet_policy_refresh') or row.get('state') not in ('pending','complete','denied','error','recovery_required','cancelled'):raise ValueError('Invalid saved Agent request.')
         if row.get('state')=='cancelled' and row.get('kind') not in ('wallet_retire','sign_psbt_partial','broadcast_transaction','wallet_policy_refresh'):raise ValueError('Invalid cancelled request kind.')
+        if 'desktop_preparation' in row or 'desktop_workflow_v2' in row:raise ValueError('Live Desktop approval requests cannot be imported.')
         if row.get('proposal'):canonical(row['proposal'])
         if row.get('history_sync'):
             from extinct_history_sync import validate_saved

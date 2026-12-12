@@ -19,9 +19,9 @@ class ExactRefresh(unittest.TestCase):
   fixture.GroupedApproval.setUp(self)
   store=Destinations(self.f.f.config);state=store.read();target=state['destinations'][self.f.dest['id']]
   target['index']=15;target['address']=Descriptor.from_string(target['descriptors'][0]['desc']).derive(15).address(NETWORKS['main']);store.write(state)
-  state=self.work.read();state['workspaces']['wallet']['draft']['vault']={'result':{'height':1000100}};self.work.write(state)
+  state=self.work.read();state['workspaces']['policy']['draft']['vault']={'result':{'height':1000100}};self.work.write(state)
  def test_exact_index_address_samples_and_reentry_do_not_reserve_again(self):
-  before=proposed(self.f.f.config,self.work.owned(self.user,'wallet'));self.assertEqual(before['index'],15)
+  before=proposed(self.f.f.config,self.work.owned(self.user,'policy'));self.assertEqual(before['index'],15)
   self.begin();self.assertEqual(self.d['index'],15);self.assertEqual(self.d['address'],before['address']);self.assertEqual([r['index'] for r in before['comparison_samples']],[15,16,17,15,16,17])
   for r in self.rows.values():self.assertEqual(r['proposal']['receiving_address'],{'index':15,'address':before['address']})
   saved=Destinations(self.f.f.config).read();requests=self.hub.read();finish(self.hub,self.user,1000100);self.assertEqual(saved,Destinations(self.f.f.config).read());self.assertEqual(requests,self.hub.read())

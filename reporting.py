@@ -1,16 +1,12 @@
 from version import VERSION, BUILD, LABEL
 """Serialize the existing core's results and exact totals for the HTML views."""
 import builtins
-import base64
-import hashlib
 from copy import deepcopy
 import io
 import json
 from datetime import datetime,timezone
-from pathlib import Path
 import re
 
-ROOT=Path(__file__).resolve().parent
 
 def select_report_year(report,year=None):
     """A saved personal report opens on the year the user selected."""
@@ -76,7 +72,7 @@ def build_report(core,engine):
             'taxpayer':engine.taxpayer,'financial_year':core.fmt_fy(engine.fy_start),
             'created_utc':datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),
             'totals':totals,'annual_tax':{k:str(v) for k,v in core.annual_summary(events,core.CARRIED_LOSSES).items()},
-            'events':result,'review':[],'asset_acquisition_facts':getattr(engine,'asset_acquisition_facts',[]),
+            'events':result,'asset_acquisition_facts':getattr(engine,'asset_acquisition_facts',[]),
             'prices':[{'utc':stamp(d),'context':c,'aud_per_btc':str(p),'source':s} for d,c,p,s in engine.price_usage],
             'fx':[{'utc':stamp(d),'currency':c,'aud_per_unit':str(r),'aud_value':str(a),'source':s} for d,c,r,a,s in engine.fx_usage],
             'ownership':[{'wallet':w,'status':engine.ownership.wallet_statuses.get(w,'unknown')} for w in sorted(engine.ownership.report_wallets)],
@@ -87,23 +83,38 @@ def build_report(core,engine):
                            'Each source path shows its allocated lot; original transaction amounts can be larger.']}
 
 
-def render_html(report=None):
-    """Use one bundled renderer for the live app and every saved/example report."""
-    template=(ROOT/'index.html').read_text()
-    template=template.replace('href="/assets/logo.svg"','href="data:image/svg+xml;base64,'+base64.b64encode((ROOT/'assets/logo.svg').read_bytes()).decode()+'"')
-    css=(ROOT/'assets/style.css').read_text()+'\n'+(ROOT/'assets/mempool_blocks.css').read_text();js=(ROOT/'assets/password_auth.js').read_text()+'\n'+(ROOT/'assets/mobile_devices.js').read_text()+'\n'+(ROOT/'assets/wallet_history.js').read_text()+'\n'+(ROOT/'assets/wallet_renames.js').read_text()+'\n'+(ROOT/'assets/address_history.js').read_text()+'\n'+(ROOT/'assets/ownership_hints.js').read_text()+'\n'+(ROOT/'assets/wallet_archives.js').read_text()+'\n'+(ROOT/'assets/vaults.js').read_text()+'\n'+(ROOT/'assets/builder_values.js').read_text()+'\n'+(ROOT/'assets/builder.js').read_text()+'\n'+(ROOT/'assets/history.js').read_text()+'\n'+(ROOT/'assets/fees.js').read_text()+'\n'+(ROOT/'assets/node_explorer.js').read_text()+'\n'+(ROOT/'assets/node_blocks.js').read_text()+'\n'+(ROOT/'assets/family.js').read_text()+'\n'+(ROOT/'assets/descriptors.js').read_text()+'\n'+(ROOT/'assets/wallet_builder.js').read_text()+'\n'+(ROOT/'assets/icon_tooltips.js').read_text()+'\n'+(ROOT/'assets/salary_diagram.js').read_text()+'\n'+(ROOT/'assets/salary.js').read_text()+'\n'+(ROOT/'assets/app.js').read_text()
-    build=hashlib.sha256((template+css+js).encode()).hexdigest()[:16]
-    template=template.replace('</head>','<meta name="bitaroo-build" content="'+build+'">\n</head>')
-    data=json.dumps(report,ensure_ascii=True,separators=(',',':')).replace('<','\\u003c').replace('>','\\u003e').replace('&','\\u0026')
-    template=template.replace('<link rel="stylesheet" href="/assets/style.css">','<style>'+css+'</style>')
-    template=template.replace('<script src="/assets/password_auth.js"></script>','')
-    template=template.replace('<script src="/assets/wallet_builder.js" defer></script>','')
-    template=template.replace('<script src="/assets/app.js" defer></script>',('<script id="report-data" type="application/json">'+data+'</script>') if report is not None else '')
-    template=template.replace('<script src="/assets/descriptors.js" defer></script>','')
-    for asset in ('mobile_devices','wallet_history','wallet_renames','address_history','ownership_hints','wallet_archives','icon_tooltips','node_explorer','salary_diagram','salary'):template=template.replace('<script src="/assets/'+asset+'.js" defer></script>','')
-    template=template.replace('</body>','<script>'+js+'</script>\n</body>')
-    return template
-
-
 def export_html(report):
-    return render_html(report)
+    """Render a self-contained CGT working paper without a running application."""
+    from html import escape
+    title=f'Wallaby Wallet CGT report {report.get("financial_year","")}'
+    heading=f'<h1>{escape(title)}</h1>'
+    details='<dl>'+''.join(
+        f'<dt>{escape(label)}</dt><dd>{escape(str(report.get(key,"")))}</dd>'
+        for key,label in (('taxpayer','Taxpayer'),('created_utc','Report generated (UTC)'))
+    )+'</dl>'
+    sections=[]
+    for key,label in (('totals','Totals'),('annual_tax','Annual tax calculation'),
+                      ('events','CGT events'),('asset_acquisition_facts','Acquisition details'),
+                      ('prices','Bitcoin prices'),('fx','Exchange rates'),
+                      ('ownership','Ownership'),('performance','Calculation statistics'),
+                      ('conventions','Calculation conventions')):
+        if key in report:
+            sections.append(f'<h2>{label}</h2>'+report_values(report[key],escape))
+    return ('<!doctype html><html lang="en"><meta charset="utf-8">'
+            f'<title>{escape(title)}</title>'
+            '<style>body{font:1rem system-ui;max-width:70rem;margin:2rem auto;padding:0 1rem;'
+            'color:#172a23}footer{margin-top:2rem}dt{font-weight:bold}'
+            'dd{margin:0 0 .35rem 1.2rem}li{margin-bottom:.5rem}'
+            'details{border-bottom:1px solid #d6dfd5;padding:.4rem}</style>'
+            f'<body>{heading}{details}{"".join(sections)}'
+            f'<footer>{escape(str(report.get("version_label",LABEL)))}</footer></body></html>')
+
+
+def report_values(value, escape):
+    if isinstance(value,dict):
+        return '<dl>'+''.join(
+            f'<dt>{escape(key.replace("_"," ").capitalize())}</dt><dd>{report_values(item,escape)}</dd>'
+            for key,item in value.items())+'</dl>'
+    if isinstance(value,list):
+        return '<ol>'+''.join(f'<li>{report_values(item,escape)}</li>' for item in value)+'</ol>'
+    return escape(str(value)) if value is not None else '—'

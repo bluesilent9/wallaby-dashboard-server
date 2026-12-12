@@ -180,7 +180,7 @@ def joint_engine(core,policies,visual=True):
 class FamilyCalculation:
     def __init__(self,core,chain,historical,accounts,other,snapshot,settings,console,emit,rank,now=None):
         self.core=core;self.chain=chain;self.historical=historical;self.accounts=accounts;self.other=other
-        self.snapshot=snapshot;self.settings=settings;self.console=console;self.emit=emit;self.rank=rank
+        self.snapshot=__import__('wallet_names').calculation_snapshot(snapshot);self.settings=settings;self.console=console;self.emit=emit;self.rank=rank
         self.users=sorted(snapshot['users'],key=lambda u:u['id'])
         self.now=now or datetime.now(timezone.utc);self.base_ownership=core.WalletOwnership
         core.FAMILY_ACCOUNT_USERS=[u for u in self.users if accounts[u['id']].get('directory') is not None]
@@ -270,9 +270,6 @@ class FamilyCalculation:
             engine.asset_acquisition_facts=asset_facts
             events=[e for e in engine.events if engine.period_start<=e.date<=engine.period_end]
             summary=c.annual_summary(events,losses)
-            summary['_unreconciled']=any('excluded' in text.lower() or 'source quantity is missing' in text.lower() for text in engine.review)
-            if serialise and engine.review:
-                raise ValueError('Calculation needs corrected source records before it can finish: ' + ' | '.join(dict.fromkeys(engine.review)))
             report=build_report(c,engine) if serialise else None
             if report:
                 report.update(owner_id=user['id'],owner_name=user['name'])
@@ -351,7 +348,6 @@ class FamilyCalculation:
                             if evaluations[0]%10==0:
                                 self.emit('stage',stage='calculating',label=f'{c.fmt_fy(fy)} · {evaluations[0]} annual allocation comparisons · {perf_counter()-search_started:.1f}s')
                         result=tax_cache[key]
-                        if any(s['_unreconciled'] for s in result.values()):raise ValueError('Joint-payment tax optimisation requires reconciled source quantities and cost bases for every affected annual calculation. Correct the missing history before rebuilding the report; missing proceeds are never treated as a tax saving.')
                         unit=Decimal('.000000000001')
                         net={uid:s['net_gain'].quantize(unit) for uid,s in result.items()}
                         # Minimise annual taxable gains, then put tied gains away

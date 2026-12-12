@@ -2,6 +2,22 @@
 from wallet_names import suggest_wallet_name,apply_display_names
 from preferences import resource_id,resolve_ownership,MissingOwnership,MISSING_OWNERSHIP
 
+def canonical_snapshot(config,snapshot):
+    """Resolve recorded descriptor aliases; never infer an owner from a name."""
+    from copy import deepcopy
+    import json
+    from builder_identity import resolve
+    result=deepcopy(snapshot);records={}
+    for old in result.get('ownership',[]):
+        row=dict(old)
+        if row.get('kind')=='descriptor':
+            row['id']=resolve(config,row['id']);row['source']=json.loads(row['id'])[1]
+        prior=records.get(row['id'])
+        if prior and prior.get('confirmed') and row.get('confirmed') and any(prior.get(k)!=row.get(k) for k in ('owner_id','smsf','external')):
+            raise MissingOwnership('Conflicting recorded owners for '+row.get('name','wallet')+'. Review this assignment in Ownership.')
+        if not prior or row.get('confirmed'):records[row['id']]=row
+    result['ownership']=list(records.values());return result
+
 def saved_bitaroo_destinations(snapshot):
     """Unambiguous account destinations supported by saved Ownership evidence.
 
@@ -38,6 +54,10 @@ def inventory_for(core,wallets,other,user):
 def ownership_class(core,snapshot,user,inventory):
     resolved=resolve_ownership(snapshot,inventory)
     by_source={(r['kind'],r['source']):r for r in resolved.values()};by_name={r['name']:r for r in resolved.values()}
+    for item in inventory:
+        record=resolved[item['id']]
+        for alias in (item.get('source_name'),item.get('core_source_name')):
+            if alias and alias not in by_name:by_name[alias]=record
     def personal(r):return r['owner_id']==user['id'] and not r['smsf'] and not r['external']
     destinations=saved_bitaroo_destinations(snapshot)
     class FixedOwnership(core.WalletOwnership):
@@ -59,7 +79,7 @@ def ownership_class(core,snapshot,user,inventory):
             return super().decide_unresolved_destination(origin,dt,amount,transaction_id,address,trace_source,decision_ref)
         def _ask_wallet_status(self,wallet,trace_source=''):
             row=by_name.get(wallet)
-            if not row:raise MissingOwnership(MISSING_OWNERSHIP)
+            if not row:raise MissingOwnership('No recorded ownership identity for wallet '+str(wallet)+'. Review this wallet in Ownership.')
             return self.PERSONAL if personal(row) else self.EXTERNAL
     return FixedOwnership,resolved,personal
 

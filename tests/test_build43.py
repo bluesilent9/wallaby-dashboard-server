@@ -17,8 +17,8 @@ class SavedViews(fixtures.Setup):
   with self.assertRaises(ValueError):s.start({},'cgt')
  def test_incomplete_new_trace_retains_previous_verified_display(self):
   self.save();balance=BalanceStore(self.config);balance.save_evidence('new-context',None,[]);self.assertFalse(balance.ready('new-context'));self.assertEqual(balance.latest()['signature'],'previous-verified-context');self.assertTrue(self.session().select_user(self.user)['balances_available'])
- def test_new_profile_without_verified_data_is_not_unlocked(self):
-  s=self.session();family=s.select_user(self.user);self.assertFalse(family['ownership_available']);self.assertFalse(family['balances_available']);self.assertIsNone(family['balance_report'])
+ def test_shared_assigned_catalog_is_browsable_without_a_personal_balance_trace(self):
+  s=self.session();family=s.select_user(self.user);self.assertTrue(family['ownership_available']);self.assertTrue(family['templates_ready']);self.assertFalse(family['balances_available']);self.assertIsNone(family['balance_report'])
  def test_saved_report_is_viewable_after_signature_change_but_begin_discards_it(self):
   self.save();store=ReportStore(self.config);store._write(store.index,{'state':'ready','signature':'old','generation':'saved','users':[self.user]});store._write(store.root/(self.user+'.json'),{'owner_id':self.user,'financial_year':'2025-2026'})
   s=self.session();family=s.select_user(self.user);self.assertTrue(family['report_ready']);self.assertEqual(s.report['financial_year'],'2025-2026');self.assertIsNone(store.load(self.user,'new')[1]);self.assertTrue(store.load(self.user,'new',allow_saved=True)[1]);store.begin('replacement');self.assertIsNone(store.load(self.user,'new',allow_saved=True)[1])

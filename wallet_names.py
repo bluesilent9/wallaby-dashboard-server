@@ -6,6 +6,18 @@ from preferences import resource_id
 def dashboard_name(record):
     return record.get("dashboard_name",record["name"])
 
+def calculation_name(record):
+    """Current descriptor label, without changing its saved source identity."""
+    return dashboard_name(record) if record.get('kind')=='descriptor' else record['name']
+
+def calculation_snapshot(snapshot):
+    """A run-local view; original labels and rename history remain on disk."""
+    from copy import deepcopy
+    result=deepcopy(snapshot)
+    for row in result.get('ownership',[]):row['name']=calculation_name(row)
+    return result
+
+
 def set_dashboard_name(record,label,user_id=None):
     """Keep readable rename lineage without changing calculation identity."""
     from datetime import datetime,timezone

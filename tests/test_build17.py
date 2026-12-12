@@ -25,9 +25,9 @@ class ProfileFees(unittest.TestCase):
     if token:headers['X-Session-Token']=token
     c.request(method,path,body,headers);r=c.getresponse();data=json.loads(r.read());c.close();self.assertEqual(r.status,200,data);return data
    def ready():
-    request('/api/fees?refresh=1');until=time.monotonic()+3
+    made[-1].snapshot(force=True);until=time.monotonic()+3
     while made[-1].refreshing and time.monotonic()<until:time.sleep(.005)
-    result=request('/api/fees');self.assertEqual(len(result['rates']),4);self.assertFalse(made[-1].closed);return made[-1]
+    result=made[-1].snapshot();self.assertEqual(len(result['rates']),4);self.assertFalse(made[-1].closed);return made[-1]
    try:
     original=ready()
     for endpoint in ('clear','load'):

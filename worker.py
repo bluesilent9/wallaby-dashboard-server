@@ -112,7 +112,7 @@ def run(config):
         return order
     builtins.input=gui_input
     core=load_core()
-    context_key=balance_signature(snapshot,config.get('descriptor_fingerprint')) if mode!='descriptors' else None
+    context_key=(config.get('input_signature') or balance_signature(snapshot,config.get('descriptor_fingerprint'))) if mode!='descriptors' else None
     prior=BalanceStore(config['preferences']).load(context_key) if context_key else None
     graph=TraceGraph(prior['result'].get('trace_graph') if prior else None)
     core.TRACE_GRAPH=graph
@@ -163,14 +163,18 @@ def run(config):
             try:chain,_=shared_history(config['preferences'],config['descriptor_catalog'],lambda:scan(config['descriptor_catalog'],client),force=True)
             finally:client.close()
             Path(config['result']).write_text(json.dumps({'descriptor_fingerprint':chain['catalog_fingerprint'],'scanned_utc':chain['scanned_utc']}))
-            emit('complete',event_count=0,review_count=0);return 0
+            emit('complete',event_count=0);return 0
         taxpayer=user['name']
         exchanges=paths['exchanges']
         combined=Path(config['result']).parent/'bitaroo_combined'
-        accounts=prepare_family(core,snapshot['users'],settings,paths,combined)
-        smsf_accounts=prepare_family(core,snapshot['users'],settings,paths,str(combined)+'_smsf',smsf=True) if mode in ('inventory','balances') else {}
-        smsf_active=declarations(snapshot['users'],settings,paths,smsf=True) if smsf_accounts else {}
-        active=declarations(snapshot['users'],settings,paths)
+        from bitaroo_api_sync import LedgerStore
+        from family_inputs import configured_settings
+        ledger_state=LedgerStore(config['preferences']).read()
+        settings=configured_settings(snapshot['users'],settings,ledger_state['accounts'])
+        accounts=prepare_family(core,snapshot['users'],settings,paths,combined,ledgers=ledger_state['accounts'])
+        smsf_accounts=prepare_family(core,snapshot['users'],settings,paths,str(combined)+'_smsf',smsf=True,ledgers=ledger_state['accounts']) if mode in ('inventory','balances') else {}
+        smsf_active=declarations(snapshot['users'],settings,paths,smsf=True,ledgers=ledger_state['accounts']) if smsf_accounts else {}
+        active=declarations(snapshot['users'],settings,paths,ledgers=ledger_state['accounts'])
         core.FAMILY_ACCOUNT_USERS=[u for u in snapshot['users'] if active[u['id']]]+([dict(u,id=u['id']+':smsf',owner_id=u['id'],smsf=True) for u in snapshot['users'] if smsf_active.get(u['id'])] if mode=='inventory' else [])
         coverage=accounts[user['id']]['coverage'];reports=accounts[user['id']]['reports']
         other=core.load_other_exchange_ods(exchanges)
@@ -184,10 +188,20 @@ def run(config):
             print(('Reusing shared descriptor blockchain history from ' if reused else 'Descriptor blockchain history refreshed at ')+chain['scanned_utc'])
         elif mode=='cgt':
             client=HistoryClient(core,str(Path(config['cache']).with_name('descriptor-chain.sqlite3')))
-            try:chain,_=shared_history(config['preferences'],config['descriptor_catalog'],lambda:scan(config['descriptor_catalog'],client),require_existing=False)
+            try:
+                chain,reused=shared_history(config['preferences'],config['descriptor_catalog'],lambda:scan(config['descriptor_catalog'],client),require_existing=False)
+                print(('CGT reused complete shared blockchain history checked within 30 minutes: ' if reused else 'CGT refreshed blockchain history before resolving recorded ownership: ')+chain['scanned_utc'])
             finally:client.close()
         else:
             chain=saved_history(config['preferences'],config['descriptor_catalog'])
+        if mode=='cgt':
+            from ownership_refresh import current as ownership_current,check as check_ownership
+            if ownership_current(config['preferences'],config['descriptor_catalog']):print('CGT reused the recorded-ownership check completed within 30 minutes.')
+            else:
+                snapshot=check_ownership(config['preferences'],config['descriptor_catalog'],snapshot)
+                print('Recorded ownership revalidated against current wallet identities; no owner was guessed.')
+        # All tax and balance adapters must see the same current display labels.
+        snapshot=__import__('wallet_names').calculation_snapshot(snapshot)
         descriptor_rows=wallet_rows(core,chain)
         chain_client=ChainClient(core)
         historical_rows={}  # All historical wallet groups are reconstructed from Core's labelled addr() policies.
@@ -215,7 +229,7 @@ def run(config):
                     'bitaroo_smsf_data_by_user':{uid:ledger_snapshot(core,a['reports']) for uid,a in smsf_accounts.items()},
                     'coverage_by_user':{uid:a['coverage'] for uid,a in accounts.items()},'family_accounts':dict(active,**{uid+':smsf':value for uid,value in smsf_active.items()}),
                     'historical_balances':{name:str(rows[-1].balance) if rows else '0' for name,rows in historical_rows.items()},**coverage}
-            Path(config['result']).write_text(json.dumps(result));emit('complete',event_count=0,review_count=0);return 0
+            Path(config['result']).write_text(json.dumps(result));emit('complete',event_count=0);return 0
         graph.seed(core,wallets,chain,snapshot,dict(accounts,**{uid+':smsf':a for uid,a in smsf_accounts.items()}),other)
         print('Ownership loaded from config.cfg. SMSF ownership is recorded separately and excluded from personal CGT.')
         emit('stage',stage='tracing',label='Preparing all family financial years and joint payments')
@@ -226,7 +240,7 @@ def run(config):
             from smsf_balances import add_smsf_balances
             add_smsf_balances(merged,core,chain,historical_rows,smsf_accounts,other,snapshot,settings,console,emit,rank_users,chain_client,calculation.base_ownership,calculation.allocations,calculation.policies)
             result={'balances':merged,'trace_graph':graph.export(),'trace_answers':[[*key,value] for key,value in trace_answers.items()]}
-            Path(config['result']).write_text(json.dumps(result));emit('complete',event_count=0,review_count=0);return 0
+            Path(config['result']).write_text(json.dumps(result));emit('complete',event_count=0);return 0
         report,engines=calculation.run(joints,user)
         engine=engines[user['id']]
         ownership=engine.ownership
@@ -255,10 +269,11 @@ def run(config):
         report['_trace_graph']=graph.export()
         report['_trace_answers']=[[*key,value] for key,value in trace_answers.items()]
         result_path=Path(config['result']);result_path.write_text(json.dumps(report,ensure_ascii=True))
-        emit('complete',event_count=len(report['events']),review_count=len(report['review']))
+        emit('complete',event_count=len(report['events']))
         return 0
     except MissingOwnership as exc:
-        console.flush();emit('error',message=str(exc));return 2
+        print('Ownership lookup failed; calculation stopped before report publication.')
+        traceback.print_exc(file=console);console.flush();emit('error',message=str(exc));return 2
     except (core.MissingDestinationDataError,core.MissingWalletDataError) as exc:
         console.flush();emit('error',message='Error: '+str(exc));return 2
     except Exception as exc:

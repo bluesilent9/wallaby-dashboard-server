@@ -216,13 +216,43 @@ def queue_broadcast(hub,session,job_id,node):
 
 
 def verify_broadcast_result(hub,node,p):
-    state=hub.read();request=state['requests'].get(p.get('request_hash')) if isinstance(p,dict) else None
-    if not request or request['node_id']!=node or request['kind']!='broadcast_transaction':raise ValueError('Unsolicited broadcast result.')
-    if p.get('status') in ('denied','error'):return
-    if p.get('txid')!=request['txid']:raise ValueError('Unexpected broadcast transaction identity.')
+    from desktop_workflow_v2 import (
+        JOBS, MARKER, ORDINARY_FINAL_HASH, RAW_BROADCAST, automatic_broadcast_request, hash_bytes, hex_string,
+    )
+    from agent_hub import digest
+    key=p.get('request_hash') if isinstance(p,dict) else None
+    state=hub.read()
+    request=state['requests'].get(key) if isinstance(key,str) else None
+    if not request or request['node_id']!=node or request['kind'] not in ('broadcast_transaction',RAW_BROADCAST):
+        raise ValueError('Unsolicited broadcast result.')
+    raw=request['kind']==RAW_BROADCAST
+    automatic=automatic_broadcast_request(request)
+    if automatic and (not request.get(MARKER) or not request.get('delivered')):
+        raise ValueError('No automatic Send was handed to this node.')
+    if p.get('status') in ('denied','error'):
+        return
+    if p.get('txid')!=request['txid']:
+        raise ValueError('Unexpected broadcast transaction identity.')
+    if automatic and (set(p)!={'request_hash','status','txid'} or p['status']!='broadcast'):
+        raise ValueError('Invalid automatic Send result.')
+    if request.get(MARKER) and (request.get('compacted') or automatic and request['state']=='complete'):
+        if request['state']=='complete':
+            return  # The exact receipt was already checked and committed.
+        raise ValueError('This Desktop broadcast approval is closed.')
+    proposal=request['proposal']
+    expected=(proposal['raw_tx'] if raw else final_transaction(proposal['psbt']).serialize().hex())
+    if automatic:
+        workflow=state.get(JOBS,{}).get(request[MARKER],{})
+        final_hash=(proposal['desktop_workflow']['final_hash'] if raw else request[ORDINARY_FINAL_HASH])
+        if ((raw and proposal['node_id']!=node) or digest(proposal)!=key
+                or expected!=workflow.get('signed_transaction') or proposal['txid']!=p['txid']
+                or (workflow.get('broadcast') or {}).get('request_hash')!=key
+                or not hex_string(final_hash,64) or hash_bytes(bytes.fromhex(expected))!=final_hash):
+            raise ValueError('Automatic Send result does not match the pinned approval.')
     result=hub.rpc(node,'getrawtransaction',[p['txid'],False])
-    expected=final_transaction(request['proposal']['psbt']).serialize().hex()
-    if result!=expected:raise ValueError('The connected node cannot confirm the approved broadcast transaction.')
+    if result!=expected:
+        raise ValueError('The connected node cannot confirm the approved broadcast transaction.')
+
 
 from storage import data_directory
 

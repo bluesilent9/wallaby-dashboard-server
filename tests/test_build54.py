@@ -25,6 +25,20 @@ class Responsiveness(fixtures.Ceremony):
         finally:release.set();thread.join(3);worker.join(3)
         self.assertEqual(self.family.snapshot()['users'][0]['name'],'New name')
     def test_real_login_does_not_wait_for_unrelated_hub_transaction(self):
+        self.check_login_during_hub_write()
+
+    def test_real_login_restores_statements_during_unrelated_hub_transaction(self):
+        from datetime import datetime, timezone
+        from family_inputs import account_slot
+        from statement_records import StatementRecords
+        from test_build65_statements import UploadBatch
+        fixture=UploadBatch()
+        records=StatementRecords(self.config)
+        records.accept(fixture.core(),self.user,fixture.pair(2026,'2026-11-13'),
+                       None,self.folder/'statement-fixture','UTC',datetime(2026,11,13,tzinfo=timezone.utc))
+        self.check_login_during_hub_write(expected_slot=account_slot(self.user))
+
+    def check_login_during_hub_write(self, expected_slot=None):
         import http.client,json
         from launch_wallaby_wallet_server import create_server
         server,pool=create_server(self.folder/'http-cache',0,self.config,ipv6=False)
@@ -43,6 +57,8 @@ class Responsiveness(fixtures.Ceremony):
             response=c.getresponse();result=json.loads(response.read());elapsed=time.monotonic()-started;c.close()
             self.assertEqual(response.status,200,result);self.assertEqual(result['user']['id'],self.user)
             self.assertLess(elapsed,.6)
+            if expected_slot is not None:
+                self.assertEqual(len(list(session.uploads[expected_slot].glob('*.pdf'))),2)
             print('Isolated Login while hub writer is held: '+str(round(elapsed*1000))+' ms')
         except TimeoutError:
             import sys,traceback

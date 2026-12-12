@@ -71,11 +71,11 @@ class CurrentProtocol(unittest.TestCase):
   from sync_permissions import Permissions
   hub=SimpleNamespace(registry=SimpleNamespace(connections={'token':{'node_id':'n'}}));permissions=Permissions(hub)
   self.assertIsNone(permissions.permits('n',{}));self.assertFalse(permissions.allows_offer('n',{}))
- def test_three_related_cards_and_unfunded_duplicates_are_rejected(self):
+ def test_three_related_cards_and_exchange_duplicates_are_rejected(self):
   from builder_destinations import Destinations
   store=Destinations('/tmp/build65-unused-config');store.get=lambda ident:{'base':'v'}
   with self.assertRaisesRegex(ValueError,'two cards'):store.enrich({'wallets':[{'id':'v','funded_vault':True}]},['v','receive-a','receive-b'])
-  with self.assertRaisesRegex(ValueError,'funded vault'):store.enrich({'wallets':[{'id':'v','funded_vault':False}]},['v','receive-a'])
+  with self.assertRaisesRegex(ValueError,'active Bitcoin wallets'):store.enrich({'wallets':[{'id':'v','kind':'bitaroo','funded_vault':False}]},['v','receive-a'])
 
 class AUDCeiling(unittest.TestCase):
  def test_large_aud_preview_caps_at_available_satoshis(self):

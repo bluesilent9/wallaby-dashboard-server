@@ -1,0 +1,73 @@
+WALLABY WALLET CLIENT DATA PROTOCOL V1 — SERVER BUILD 32
+
+GET /api/client/v1/capabilities
+
+Requires the existing X-Session-Token and a logged-in user. The normal
+loopback Host/Origin checks apply. Response is JSON with Cache-Control: no-store.
+
+Successful response has exactly these fields:
+  protocol: "wallaby-wallet-client"
+  version: 1
+  server_id: the existing 64 lowercase hexadecimal OPAQUE server identity
+  node_connected: boolean, at least one unexpired live Agent connection
+  node_ready_for_builders: boolean, the existing builder-readiness decision
+
+A connected node may be synchronising or awaiting verified health. Remembered
+nodes and expired connections are offline. Builder readiness never becomes true
+without a live connection, fresh ready health and an unambiguous RPC identity.
+Wallet synchronisation busy state retains the existing readiness rules.
+
+This status read checks cached health only. It does not request health refresh,
+start discovery, queue RPC, mark notifications read, create authentication state
+or grant permission for any build/signing action. Existing browser and builder
+endpoints retain their own safety checks and their existing refresh behavior.
+
+No session/invalid session: 403 JSON. Workspace without logged-in user: 401 JSON.
+Missing/unreadable password-auth state: 503 JSON; never create or replace it here.
+Unsupported /api/client/ endpoint/version: 404 JSON, no executable fallback.
+
+Client data API stays on the existing SSH-only loopback web port 38951. Agent
+advisories/read-only RPC stay on the separate Agent port 56443. No local Desktop
+API, protected worker, Bitcoin Core credentials or wallet mutation is exposed.
+
+Desktop Build 1 sends advisory X-Wallaby-Application: wallet-desktop and
+X-Wallaby-Application-Version: 1.0.0~dev1. These are not identity/authority.
+Its inherited Agent protocol version header remains 2.0.0~dev106. Product and
+protocol versions are separate; this Server build needs no Agent-version change.
+
+OPAQUE, browser templates, transaction workspaces and report JSON are unchanged.
+Desktop stores its own templates and completed report locally; the browser
+continues using the existing Server stores. No password/profile reset is needed.
+
+SERVER BUILD 33 — PRE-LOGIN ACCOUNT CHOOSER
+
+GET /api/family retains its existing session-token and loopback Host/Origin
+checks. Before account login, each users entry may additionally include the
+stored date_of_birth in DD/MM/YYYY format. A missing date is omitted; no date is
+invented. The explicit field allowlist is id, name, colour, gender, date_of_birth.
+No authentication records, passwords, hidden profile fields or wallet data are
+added. Desktop Build 4 uses this for its pre-login chooser; browser clients can
+ignore the additive field. Authenticated family responses are unchanged.
+
+
+SERVER BUILD 35 — PRIVATE DESKTOP TRANSACTION DRAFT V1
+
+Authenticated GET /api/client/v1/transaction-draft returns JSON with no-store:
+{"version":1,"server_id":"<OPAQUE server identity>","revision":0,"draft":null}
+
+POST accepts exactly expected_revision and draft. The revision is an integer
+between 0 and 9007199254740991. A write or clear compares the supplied revision
+with the current one, returns 409 on conflict, and increments it on success.
+Revision 0 means the account has never stored or cleared a draft.
+
+A draft is null or a nonce and ciphertext object. Both fields are canonical
+unpadded base64url. The nonce is 24 bytes and ciphertext is 18 to 1048592
+bytes. Request and response bodies are bounded at 1440000 bytes. The session
+supplies account and server identity. Authentication and credential generation
+are checked under the same lock as the draft write.
+
+Draft storage is separate from the browser builder and the template vault.
+Password change and administrative recovery keep the draft ciphertext intact.
+Profile archives retain the account scope and revision. Imports that would
+remove or roll back the current private draft are rejected. Desktop controls
+local draft retention. This API performs no transaction preparation.

@@ -220,6 +220,7 @@ class FamilyStore:
                 if r.get('owner_id')==user_id:r.update(owner_id=None,external=False,confirmed=False)
         self._discard_ownership_files(previous)
         __import__('statement_records').StatementRecords(self.path).discard({user_id,user_id+':smsf'})
+        __import__('bitaroo_api_sync').LedgerStore(self.path).discard({user_id,user_id+':smsf'})
         __import__('salary_builder').SalaryStore(self.path).discard(user_id)
         return self.snapshot()
     def _discard_ownership_files(self,meta):
@@ -233,6 +234,7 @@ class FamilyStore:
             rev=data['revision'];data.clear();data.update(_fresh());data['revision']=rev
         for meta in previous:self._discard_ownership_files(meta)
         __import__('statement_records').StatementRecords(self.path).discard()
+        __import__('bitaroo_api_sync').LedgerStore(self.path).discard()
         import shutil
         shutil.rmtree(data_directory(self.path)/'reports',ignore_errors=True)
         return self.snapshot()
@@ -308,11 +310,17 @@ def resolve_ownership(snapshot,inventory):
     users={u['id'] for u in snapshot['users']};records={r['id']:r for r in snapshot['ownership']};result={}
     for item in inventory:
         r=records.get(item['id'])
-        if not r or not r.get('confirmed') or not r.get('name') or type(r.get('smsf')) is not bool or not (r.get('external') and r.get('owner_id') is None or not r.get('external') and r.get('owner_id') in users):raise MissingOwnership(MISSING_OWNERSHIP)
-        if item['kind'] in ('wallet','exchange') and r['name']!=item['name']:raise MissingOwnership(MISSING_OWNERSHIP)
-        result[item['id']]=r
+        if not r or not r.get('confirmed') or not r.get('name') or type(r.get('smsf')) is not bool or not (r.get('external') and r.get('owner_id') is None or not r.get('external') and r.get('owner_id') in users):raise MissingOwnership(MISSING_OWNERSHIP+' [resource='+str(item.get('kind'))+'; name='+str(item.get('name'))+'; saved='+str(bool(r))+'; confirmed='+str(bool(r and r.get('confirmed')))+']')
+        if item['kind'] in ('wallet','exchange') and r['name']!=item['name']:raise MissingOwnership(MISSING_OWNERSHIP+' [source label mismatch: '+str(item['name'])+' versus '+str(r['name'])+']')
+        # Renames retain the original name for source lineage. Calculation
+        # labels must use the current name; IDs and owner evidence are unchanged.
+        from wallet_names import calculation_name
+        result[item['id']]=dict(r,name=calculation_name(r))
     names=[result[i['id']]['name'].casefold() for i in inventory if i['kind'] in ('descriptor','wallet','exchange')]
-    if len(set(names))!=len(names) or 'bitaroo' in names:raise MissingOwnership(MISSING_OWNERSHIP)
+    if len(set(names))!=len(names) or 'bitaroo' in names:
+        conflicts={n for n in names if names.count(n)>1 or n=='bitaroo'}
+        details=['name='+result[i['id']]['name']+'; resource='+i['id']+'; original='+records[i['id']]['name'] for i in inventory if i['kind'] in ('descriptor','wallet','exchange') and result[i['id']]['name'].casefold() in conflicts]
+        raise MissingOwnership('Current wallet names conflict; give these resources distinct Wallet Server names in Wallets or Ownership. ['+' | '.join(details)+']')
     return result
 
 

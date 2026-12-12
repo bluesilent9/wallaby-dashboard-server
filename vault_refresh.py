@@ -1,4 +1,4 @@
-"""Linked public-policy renewal; no keys or PSBT signatures enter Wallet Builder."""
+"""Transaction-owned public policy configuration, approval and cancellation."""
 import copy,time
 from storage import storage_lock
 from builder_workspace import BuilderWorkspace,LOCK
@@ -14,7 +14,10 @@ def start(hub,user,source,target):
     with LOCK:
         tx=work.owned(user,'transaction')
         if tx['operations']:raise ValueError('A PSBT has already been prepared. Cancel this build before changing its vault policy.')
-        if work.read()['workspaces'].get('wallet'):raise ValueError('Wallet Builder is already in use. Finish or cancel it first.')
+        if work.read()['workspaces'].get('policy'):
+            old=work.owned(user,'policy')
+            if old['renewal']['source']==source and old['renewal']['target']==target:return work.snapshot(user,'policy',hub.registry)
+            raise ValueError('Complete or cancel the current transaction vault policy first.')
         dest=Destinations(hub.config).get(target)
         if dest['base']!=source or dest['height'] is not None:raise ValueError('Choose an ordinary new receiving copy of the same wallet.')
         draft=tx['draft']
@@ -32,7 +35,7 @@ def start(hub,user,source,target):
                         role=next((r for r in setup['proposal']['cosigners'] if r['id']==rid),None)
                         if role:label=role['name']
             roles.append({'name':label,'receive_key':canonical,'node_id':'','storage':'','node_locked':True})
-        row=work.start(user,'wallet');state=work.read();row=state['workspaces']['wallet']
+        row=work.start(user,'policy');state=work.read();row=state['workspaces']['policy']
         row['renewal']={'transaction_workspace':tx['id'],'source':source,'target':target,'previous_height':policy['height'],'roles':copy.deepcopy(roles)}
         # Logical display identity is separate from each Agent's Core wallet filename.
         family=FamilyStore(hub.config).snapshot()
@@ -40,7 +43,7 @@ def start(hub,user,source,target):
         name=owner.get('dashboard_name') or (owner.get('name') if owner.get('display_name_set') else None) or wallet.get('setup_name') or owner.get('name') or wallet['name']
         row['draft']={'name':name,'type':'3' if total>1 else '2','threshold':str(policy['threshold']),'count':str(total),'roles':[{k:v for k,v in r.items() if k!='node_locked'} for r in roles]};row['revision']+=1;work.write(state)
     hub.disc_signers.ensure('renewal-'+row['id'],force=True,private_accounts=True)
-    return work.snapshot(user,'wallet',hub.registry)
+    return work.snapshot(user,'policy',hub.registry)
 
 def proposed(config,workspace):
     """Public-only preview bound to the transaction's already reserved index."""
@@ -48,7 +51,7 @@ def proposed(config,workspace):
     if not renewal or type(height) is not int or not (renewal.get('previous_height') or 0)<height<500000000:return None
     if vault.get('heightDraft') is not None and str(vault['heightDraft']).replace(',','').strip()!=str(height):return None
     target=Destinations(config).get(renewal['target'])
-    if target['base']!=renewal['source'] or target['height'] is not None:raise ValueError('The linked receiving destination changed.')
+    if target['base']!=renewal['source'] or target['height'] not in (None,height):raise ValueError('The linked receiving destination changed.')
     wallet=refresh_wallet(config,base_wallet(config,renewal['source']));rows=public_rows(wallet,height);index=target['index'];bounds=rows[0].get('range',[0,0])
     if not bounds[0]<=index<=min(bounds[1],999):raise ValueError('The proposed vault receiving index is outside the supported range.')
     return {'address':Descriptor.from_string(rows[0]['desc']).derive(index).address(NETWORKS['main']),'descriptor':rows[0]['desc'],'index':index,'vault_height':height,'observed_utc':workspace.get('updated_utc') or workspace['created_utc'],'txid':None,'proposed':True,'comparison_samples':__import__('refresh_comparison').samples(rows,index)}
@@ -84,23 +87,27 @@ def signers(hub,workspace,*,discover=False):
 def cancel(hub,user):
     work=BuilderWorkspace(hub.config)
     with LOCK:
-        w=work.owned(user,'wallet')
-        if not w.get('renewal') or w['operations']:raise ValueError('This is not an editable linked vault renewal.')
-        if w['renewal'].get('approval'):
-            result=work.cancel(hub,user,'wallet',confirmed=True)
-            return {'return_to':'builder'} if not result['workspace'] else {'waiting':True}
-        store=Destinations(hub.config);state=store.read()
-        for destination in state['destinations'].values():
-            if destination.get('renewal_workspace_id')==w['id']:destination.update(policy_cancelled=True,policy_requests_started=False)
-        if state['destinations']:store.write(state)
-        work.finish(user,'wallet')
+        w=work.owned(user,'policy');r=w.get('renewal')
+        if not r or w['operations']:raise ValueError('This is not an editable public policy configuration.')
+        state=work.read();tx=state['workspaces'].get('transaction')
+        if tx and tx['id']==r['transaction_workspace'] and r.get('original_target'):
+            swap(tx['draft'],r['target'],r['original_target']);tx['revision']+=1;work.write(state)
+        if r.get('approval'):
+            work.cancel(hub,user,'policy',confirmed=True)
+            state=work.read();state['workspaces'].pop('policy',None);work.write(state)
+        else:
+            store=Destinations(hub.config);state=store.read()
+            for destination in state['destinations'].values():
+                if destination.get('renewal_workspace_id')==w['id']:destination.update(policy_cancelled=True,policy_requests_started=False)
+            if state['destinations']:store.write(state)
+            work.finish(user,'policy')
     return {'return_to':'builder'}
 
 def finish(hub,user,height):
     work=BuilderWorkspace(hub.config);started=time.monotonic()
     hub.registry.diagnostic_log.append('Vault refresh','Policy approval handoff requested.')
     with LOCK:
-        w=work.owned(user,'wallet');r=w.get('renewal');tx=work.owned(user,'transaction')
+        w=work.owned(user,'policy');r=w.get('renewal');tx=work.owned(user,'transaction')
         if not r or tx['id']!=r['transaction_workspace'] or tx['operations']:raise ValueError('The linked transaction changed. No policy was sent.')
         if r.get('approval'):
             if height!=r['approval']['height']:raise ValueError('The submitted vault policy is locked while Agents review it.')
@@ -117,7 +124,8 @@ def finish(hub,user,height):
         preview=proposed(hub.config,w)
         if preview and preview['vault_height']!=height:raise ValueError('The vault height differs from the Address Book preview. Save the updated height before continuing.')
         hub.registry.diagnostic_log.append('Vault refresh','All existing signers verified; checking the reserved receiving address. workspace='+w['id'][:12])
-        d=Destinations(hub.config).create(hub.registry,user,r['source'],height,**({'reserved_index':preview['index']} if preview else {}))
+        reserved=Destinations(hub.config).get(r['target'])
+        d=reserved if reserved['height']==height else Destinations(hub.config).create(hub.registry,user,r['source'],height,**({'reserved_index':preview['index']} if preview else {}))
         if preview and d['address']!=preview['address']:raise ValueError('The proposed vault address changed. No policy was sent.')
         previous={__import__('node_wallets').NodeWalletLoader.descriptor_key(row['desc']) for row in public_rows(refresh_wallet(hub.config,base_wallet(hub.config,r['source'])),pair=True)}
         for node in hub.registry.snapshot()['nodes']:
@@ -136,7 +144,7 @@ def finish(hub,user,height):
         store=Destinations(hub.config);saved=store.read();saved['destinations'][d['id']].update(**({'relay_peer_transport':peer_transport} if peer_transport else {}),workspace_id=tx['id'],archive_roles=[],approval_nodes=list(participants),approval_wallets={node:row['wallets'] for node,row in participants.items()},approval_public_before=public_before,renewal_workspace_id=w['id']);store.write(saved)
         # Save the exact reservation and participants before delivery. Reloading
         # never allocates another address or silently drops an offline signer.
-        state=work.read();state['workspaces']['wallet']['renewal']['approval']={'destination':d['id'],'height':height,'participants':participants};work.write(state)
+        state=work.read();state['workspaces']['policy']['renewal']['approval']={'destination':d['id'],'height':height,'participants':participants};work.write(state)
         try:__import__('wallet_policy_updates').schedule(hub,d['id'])
         except ValueError as exc:
             hub.registry.diagnostic_log.append('Vault refresh','Policy delivery waiting for verified inventory: '+str(exc))
@@ -144,21 +152,16 @@ def finish(hub,user,height):
     return progress(hub,user)
 
 def declined(hub,workspace_id):
-    # Persist withdrawal independently of the interactive workspace so an
-    # offline Agent receives cancellation on reconnect, without blocking the
-    # user's original transaction or deleting any existing signer wallet.
     work=BuilderWorkspace(hub.config)
     with LOCK:
-        w=work.read()['workspaces'].get('wallet')
+        w=work.read()['workspaces'].get('policy')
         if not w or w['id']!=workspace_id:return
-        work.cancel(hub,w['owner_id'],'wallet',confirmed=True)
-        hub.registry.diagnostic_log.append('Vault refresh','Agent declined the public policy; refresh cancelled and original transaction retained. workspace='+workspace_id[:12])
-        state=work.read();current=state['workspaces'].get('wallet')
-        if current and current['id']==workspace_id:state['workspaces'].pop('wallet');work.write(state)
+        cancel(hub,w['owner_id'])
+        hub.registry.diagnostic_log.append('Vault refresh','Agent declined the policy; original transaction retained and policy cleanup queued. workspace='+workspace_id[:12])
 
 
 def progress(hub,user):
-    work=BuilderWorkspace(hub.config);w=work.owned(user,'wallet');phase=w.get('renewal',{}).get('approval')
+    work=BuilderWorkspace(hub.config);w=work.owned(user,'policy');phase=w.get('renewal',{}).get('approval')
     if not phase:raise ValueError('No vault policy approval is pending.')
     d=Destinations(hub.config).get(phase['destination'])
     if d['base']!=w['renewal']['source'] or d['height']!=phase['height'] or set(d.get('approval_nodes',[]))!=set(phase['participants']):raise ValueError('The saved policy approval does not match this linked vault refresh.')
@@ -183,11 +186,11 @@ def progress(hub,user):
 def complete(hub,user):
     work=BuilderWorkspace(hub.config)
     with LOCK:
-        w=work.owned(user,'wallet');r=w.get('renewal');tx=work.owned(user,'transaction')
+        w=work.owned(user,'policy');r=w.get('renewal');tx=work.owned(user,'transaction')
         if not r or not r.get('approval') or tx['id']!=r['transaction_workspace'] or tx['operations']:raise ValueError('The linked transaction changed.')
         if not progress(hub,user)['complete']:raise ValueError('Wait for every Agent to approve the new policy and confirm its installation.')
         ident=r['approval']['destination'];state=work.read();tx=state['workspaces']['transaction'];swap(tx['draft'],r['target'],ident);tx['revision']+=1
-        state['workspaces'].pop('wallet');work.write(state)
+        state['workspaces'].pop('policy');work.write(state)
     return {'return_to':'builder','destination':ident}
 
 def swap(draft,old,new):
@@ -213,3 +216,31 @@ def remove(hub,user,target):
                 if row.get('destination_id')==target and row['state']=='pending':row.update(state='cancelled')
         store=Destinations(hub.config);s=store.read();s['destinations'][target]['policy_requests_started']=False;store.write(s)
     return {'return_to':'builder'}
+
+def configure(hub,user,source,target,vault):
+    """Save the exact public destination without sending Agent approval requests."""
+    work=BuilderWorkspace(hub.config)
+    with LOCK:
+        if not work.read()['workspaces'].get('policy'):start(hub,user,source,target)
+        w=work.owned(user,'policy');r=w['renewal'];tx=work.owned(user,'transaction')
+        if r.get('approval'):raise ValueError('The submitted policy is locked while Agents review it.')
+        if r['source']!=source or r['target']!=target:raise ValueError('This vault configuration belongs to another transaction line.')
+        if not isinstance(vault,dict) or type((vault.get('result') or {}).get('height')) is not int:raise ValueError('Calculate or enter a vault height first.')
+        height=vault['result']['height']
+        if not (r.get('previous_height') or 0)<height<500000000:raise ValueError('The new height must be later than the prior policy height.')
+        draft=str(vault.get('heightDraft',height)).replace(',','').strip()
+        if draft!=str(height):raise ValueError('Finish updating the vault height estimate before saving.')
+        old=Destinations(hub.config).get(target)
+        fresh=old if old['height']==height else Destinations(hub.config).create(hub.registry,user,source,height,reserved_index=old['index'])
+        store=Destinations(hub.config);saved=store.read();saved['destinations'][fresh['id']].update(workspace_id=tx['id'],renewal_workspace_id=w['id']);store.write(saved)
+        state=work.read();policy=state['workspaces']['policy'];policy['draft']['vault']=copy.deepcopy(vault);policy['renewal'].setdefault('original_target',target);policy['renewal']['target']=fresh['id'];policy['revision']+=1
+        swap(state['workspaces']['transaction']['draft'],target,fresh['id']);state['workspaces']['transaction']['revision']+=1;work.write(state)
+    return {'destination':fresh['id'],'height':height,'address':fresh['address']}
+
+def inline_state(hub,user):
+    w=BuilderWorkspace(hub.config).read()['workspaces'].get('policy')
+    if not w:return {'workspace':None}
+    if w['owner_id']!=user:return {'workspace':None,'blocked':True}
+    result={'workspace':w,'signers':signers(hub,w,discover=True)}
+    if w['renewal'].get('approval'):result['approval']=progress(hub,user)
+    return result

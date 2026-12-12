@@ -18,13 +18,13 @@ class RefreshPaymentAddress(unittest.TestCase):
   f=fixtures.ExactRefresh();f.setUp();self.addCleanup(f.doCleanups)
   for method in ('installed','result','approve_all'):setattr(f,method,MethodType(getattr(approvals.GroupedApproval,method),f))
   cfg=f.f.f.config;source=f.f.f.rid;wallet=f.f.f.wallet
-  preview=proposed(cfg,f.work.owned(f.user,'wallet'));self.assertEqual(preview['index'],15)
+  preview=proposed(cfg,f.work.owned(f.user,'policy'));self.assertEqual(preview['index'],15)
   rows={source:{'current_height':1000000,'addresses':[]}}
   apply(cfg,rows,{source:wallet});self.assertEqual(rows[source]['proposed_address']['address'],preview['address'])
   f.begin();f.approve_all();handoff=complete(f.hub,f.user);draft=f.work.owned(f.user,'transaction')['draft']
   self.assertEqual(draft['edges'][0]['to'],handoff['destination'])
   original=Descriptor.from_string(wallet['raw']['descriptors'][0]['desc']).derive(0)
-  catalog={'wallets':[{'id':source,'name':'Invented fixture wallet','funded_vault':True,'can_send':True,'can_receive':True,'address':original.address(NETWORKS['main'])}]}
+  catalog={'wallets':[{'id':source,'kind':'descriptor','name':'Invented fixture wallet','funded_vault':True,'can_send':True,'can_receive':True,'address':original.address(NETWORKS['main'])}]}
   catalog=Destinations(cfg).enrich(catalog,[source,handoff['destination']],f.hub,require_policy=True)
   receiving=next(w for w in catalog['wallets'] if w['id']==handoff['destination'])
   self.assertEqual(receiving['address'],preview['address']);self.assertEqual(receiving['output_index'],15)

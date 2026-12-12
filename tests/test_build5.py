@@ -84,7 +84,7 @@ class WalletSaleTests(unittest.TestCase):
     e=c.Engine('Owner',2023,{name:[incoming,outgoing]},c.ReportSet(),ownership=own,other_exchange_rows=[row])
     with patch('builtins.input',return_value='n'),patch.object(c,'lookup_transaction_online',return_value=None),patch.object(c.Engine,'market_price',return_value=D(100)),patch.object(c.Engine,'other_exchange_aud_value',return_value=(D(75),D(75),'fixture')):
       for event in e.build_events():e.process_event(event)
-    self.assertEqual(len(e.events),1);self.assertEqual(e.events[0].cost,D(50));self.assertEqual(e.events[0].proceeds,D(75));self.assertEqual(e.qty(name),D('1.5'));self.assertFalse(e.review)
+    self.assertEqual(len(e.events),1);self.assertEqual(e.events[0].cost,D(50));self.assertEqual(e.events[0].proceeds,D(75));self.assertEqual(e.qty(name),D('1.5'));self.assertFalse(hasattr(e,'review'))
 
 class OldBalanceSnapshotTests(unittest.TestCase):
  def test_old_cost_snapshots_do_not_unlock_or_become_current_when_only_evidence_is_saved(self):

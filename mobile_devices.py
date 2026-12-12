@@ -79,6 +79,28 @@ class MobileDevices:
                 devices.append({'id':ident,'name':row['name'],'fingerprint':fingerprint(row['public_key']),'paired_utc':row['paired_utc'],'revoked':row['revoked'],'connected':any(time.time()-s['seen']<60 for s in live),'last_seen_utc':utc(max(s['seen'] for s in live)) if live else None,'scope':'relay-and-account-read','verification':self.results.get(ident)})
             pending=[{'id':key,'name':r['name'],'fingerprint':fingerprint(r['public_key']),'comparison_code':r['comparison_code']} for key,r in self.pending.items() if r['user_id']==user]
             return {'server_id':state['server_id'],'transport':'ssh-loopback','host_fingerprint':fingerprint(self.ssh_host_public_key) if self.ssh_host_public_key else None,'enabled':bool(self.mobile_port and self.ssh_host_public_key),'devices':devices,'pending':pending,'protocol':PROTOCOL,'version':1}
+    def inventory_clients(self, user, binding):
+        wall_now = time.time()
+        mono_now = time.monotonic()
+        with self.lock, self.auth.lock:
+            if not self.sessions:
+                return []
+            with storage_lock(self.config):
+                devices = self.read()['devices']
+            rows = []
+            for token, session in self.sessions.items():
+                if (session['user_id'] != user or wall_now - session['seen'] >= 60
+                        or min(session['expires'], session.get('account_authenticated_until', 0)) <= wall_now):
+                    continue
+                device = devices.get(session['device_id'])
+                login = self.auth.logins.get('mobile:' + token)
+                if (device and not device['revoked'] and device['user_id'] == user and login
+                        and login['uid'] == user and login.get('binding') == binding
+                        and login['expires'] > mono_now):
+                    rows.append({'id': session['device_id'], 'hostname': device['name'],
+                                 'last_seen_utc': utc(session['seen'])})
+            return rows
+
     def invite(self,user,connection):
         with self.lock:
             self.prune()
@@ -150,7 +172,9 @@ class MobileDevices:
         if not device or device['revoked'] or device['user_id'] not in {u['id'] for u in FamilyStore(self.config).snapshot()['users']}:raise ValueError('Mobile access was revoked.')
         session['seen']=time.time()
         if hasattr(self,'auth'):
-            if session.get('account_authenticated_until',0)>time.time():self.auth.touch_login('mobile:'+token,min(session['expires'],session['account_authenticated_until'])-time.time())
+            if session.get('account_authenticated_until',0)>time.time():
+                if not self.auth.touch_login('mobile:'+token,min(session['expires'],session['account_authenticated_until'])-time.time()):
+                    session.pop('account_authenticated_until',None)
             else:self.auth.release_login('mobile:'+token)
         return session,device
     def authenticate(self,token,action,data):

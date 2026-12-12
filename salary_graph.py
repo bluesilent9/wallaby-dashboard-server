@@ -8,7 +8,7 @@ def clean_graph(value,number):
     people=[];ids=set()
     for p in targets:
         if not isinstance(p,dict) or not {'id','target'}<=set(p) or bool(set(p)-{'id','target','multiplier'}) or not isinstance(p['id'],str) or not 1<=len(p['id'])<=160 or p['id'] in ids:raise ValueError('Invalid or repeated salary person.')
-        ids.add(p['id']);people.append({'id':p['id'],'target':str(number(p['target'],'Annual salary target')),'multiplier':str(number(p.get('multiplier','1'),'Personal pay rise multiplier',D('.01'),D(100)))})
+        ids.add(p['id']);people.append({'id':p['id'],'target':str(number(p['target'] if p['target'] != '' else '0','Annual salary target')),'multiplier':str(number('1' if p.get('multiplier','1') == '' else p.get('multiplier','1'),'Personal pay rise multiplier',D('.01'),D(100)))})
     multipliers={p['id']:D(p['multiplier']) for p in people}
     parents={};out={};clean=[]
     for edge in edges:
@@ -52,3 +52,19 @@ def allocate(net,inputs,users):
         rows[ident].update(incoming_aud=str(amount),retained_aud=str(parts[-1]),sent_aud=str(sum(parts[:-1],ZERO)))
         for edge,part in zip(branches,parts):amounts[edge['to']]=part;pending.append(edge['to'])
     return {'people':result,'edges':[dict(e,effective_share=str(D(e['share'])*multipliers[e['to']]),amount_aud=str(amounts[e['to']])) for e in edges],'asset_aud':reserve,'asset_target_aud':reserve_target,'surplus_aud':leftover,'salary_shortfall_aud':max(ZERO,need-net),'reference_salary_aud':reference}
+
+
+def gross_salaries(allocation,tax_total):
+    """Allocate the plan's tax reserve to final recipients, after onward sharing.
+
+    Assets and surplus bear their proportional reserve too; intermediary
+    incoming allocations are never counted a second time as personal salary.
+    Network fees are separate expenses, not salary or tax.
+    """
+    people=allocation['people']
+    if tax_total is None or any(p['retained_aud'] is None for p in people):
+        for p in people:p['gross_salary_aud']=None
+        return
+    weights=[D(p['retained_aud']) for p in people]+[D(allocation['asset_aud']),D(allocation['surplus_aud'])]
+    taxes=divide(max(ZERO,D(tax_total)),weights)
+    for p,part in zip(people,taxes):p['gross_salary_aud']=str(D(p['retained_aud'])+part)

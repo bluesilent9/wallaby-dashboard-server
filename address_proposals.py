@@ -9,7 +9,7 @@ from vendor.embit.descriptor import Descriptor
 from vendor.embit.networks import NETWORKS
 
 def apply(config,rows,catalog):
-    state=BuilderWorkspace(config).read();work=state['workspaces'].get('wallet');tx=state['workspaces'].get('transaction')
+    state=BuilderWorkspace(config).read();work=state['workspaces'].get('policy') or state['workspaces'].get('wallet');tx=state['workspaces'].get('transaction')
     # Preserve the exact preview after handoff while the Agents approve and
     # install the policy. It is not a replacement for their local approvals.
     if tx and not tx.get('cancellation_id'):

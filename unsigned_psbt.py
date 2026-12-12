@@ -71,34 +71,60 @@ def encode_psbt(result,change,receiving=None):
     return base64.b64encode(payload).decode(),tx
 
 
-def construct(session,catalog,edges,reserved,fixed=None):
-    store=DescriptorStore(session.preferences_path).read();chain=planning_history(session,store)
+def construct(session,catalog,edges,reserved,fixed=None,*,desktop=False):
+    store=DescriptorStore(session.preferences_path).read()
+    chain={} if desktop else planning_history(session,store)
     ids={resource_id('descriptor',w['id']):w['id'] for w in store['wallets']}
     sources={e['from'] for e in edges if e.get('max') or int(e['amount_sats']) or e['fee_rate'].strip('0.')}
-    coins=live_coins(session,catalog,sources,force=True);change={}
+    change={}
+    if desktop:
+        from desktop_funding import FundingEvidence, FundingRefusal
+        evidence=FundingEvidence(session.node_registry,store)
+        wallets={resource_id('descriptor',w['id']):w for w in store['wallets']}
+        coins=evidence.coins(wallets,sources)
+    else:
+        coins=live_coins(session,catalog,sources,force=True)
     # Refresh Core's change cursors, including all replicas, immediately before
     # deriving change. No private keys, generated address RPC or explorer call.
     from node_chain import NodeChain,RegistryRPC
     from node_wallets import NodeWalletLoader
-    client=NodeChain(RegistryRPC(session.node_registry),store)
+    if not desktop:
+        client=NodeChain(RegistryRPC(session.node_registry),store)
     maximum_sources={e['from'] for e in edges if e.get('max')}
-    for uid in sorted(sources):
-        if uid in maximum_sources:continue
+    for uid in sorted(sources-maximum_sources):
         if uid not in ids:raise ValueError('A funding descriptor is unavailable.')
-        wallet=next(w for w in store['wallets'] if w['id']==ids[uid]);connected={n['id'] for n in client.nodes()};found=False
-        for replica in wallet.get('node_sources',[]):
-            if replica['node_id'] not in connected:continue
-            raw=client.rpc.call(replica['node_id'],'listdescriptors',[False],replica['wallet_name']);found=True
-            by_policy={NodeWalletLoader.descriptor_key(r['desc']):r for r in raw['descriptors']}
-            for row in wallet['raw']['descriptors']:
-                live=by_policy.get(NodeWalletLoader.descriptor_key(row['desc']))
-                if live is None:raise ValueError('Core change policy changed. Reload node wallets before constructing a transaction.')
-                row['next_index']=max(row.get('next_index') or 0,live.get('next_index') or live.get('next') or 0)
-        if not found:raise ValueError('Connect the funding wallet node before constructing a transaction.')
-        choice=public_change_candidate(store,chain,ids[uid],reserved);spk,derived,key,index,origin=choice
+        if not desktop:
+            wallet=next(w for w in store['wallets'] if w['id']==ids[uid]);connected={n['id'] for n in client.nodes()};found=False
+            for replica in wallet.get('node_sources',[]):
+                if replica['node_id'] not in connected:continue
+                raw=client.rpc.call(replica['node_id'],'listdescriptors',[False],replica['wallet_name']);found=True
+                by_policy={NodeWalletLoader.descriptor_key(r['desc']):r for r in raw['descriptors']}
+                for row in wallet['raw']['descriptors']:
+                    live=by_policy.get(NodeWalletLoader.descriptor_key(row['desc']))
+                    if live is None:raise ValueError('Core change policy changed. Reload node wallets before constructing a transaction.')
+                    row['next_index']=max(row.get('next_index') or 0,live.get('next_index') or live.get('next') or 0)
+            if not found:raise ValueError('Connect the funding wallet node before constructing a transaction.')
+        try:
+            choice=public_change_candidate(store,chain,ids[uid],reserved)
+        except (ValueError, TypeError, KeyError):
+            if desktop:
+                raise FundingRefusal('funding_change_unavailable') from None
+            raise
+        spk,derived,key,index,origin=choice
         reserved[key]=index+1;change[uid]=choice
-    result=plan(edges,catalog,coins,{u:v[0] for u,v in change.items()},details=True,fixed=fixed)
-    if not result['can_continue']:raise ValueError(result['validation_message'])
+    try:
+        result=plan(edges,catalog,coins,{u:v[0] for u,v in change.items()},details=True,fixed=fixed)
+        if not result['can_continue']:
+            raise ValueError(result['validation_message'])
+    except ValueError:
+        if desktop:
+            raise FundingRefusal('funding_plan_invalid') from None
+        raise
+    if desktop:
+        selected=[coin for rows in result['selected'].values() for coin in rows]
+        evidence.verify_selected(selected)
+        evidence.load_parents(selected)
+        evidence.verify_selected(selected)
     from vendor.embit.descriptor import Descriptor
     receiving={d.script_pubkey().data.hex():d for w in catalog['wallets'] if w.get('output_descriptor') for d in [Descriptor.from_string(w['output_descriptor']).derive(w['output_index'])]}
     psbt,tx=encode_psbt(result,change,receiving)

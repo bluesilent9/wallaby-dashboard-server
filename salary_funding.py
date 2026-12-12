@@ -1,7 +1,6 @@
 """Public, node-backed first-payday template preview; never prepare a PSBT."""
 from decimal import Decimal,ROUND_DOWN,ROUND_HALF_UP
-from copy import deepcopy
-from salary_planning import clean_inputs,evaluate
+from salary_planning import clean_inputs
 from transaction_templates import clean_diagram
 D=Decimal;SAT=D('100000000')
 
@@ -38,21 +37,3 @@ def funding_preview(result,inputs,catalog,coins):
     for i,u in enumerate(budgets):nodes.append({'id':u,**layout.get(u,{'x':25,'y':25+i*210})})
     nodes.extend([{'id':destination,**layout.get('distributor',{'x':390,'y':25})},{'id':'network-fee',**layout.get('network-fee',{'x':710,'y':235})}])
     return {'ready':True,'reason':'First payday '+first['date']+' checked against current confirmed UTXOs. Future sizes and fees can change.','date':first['date'],'estimate':estimate,'payments':{u:str(D(n)/SAT) for u,n in payments.items()},'annual_fee_aud':str((D(estimate['total_fee_sats'])/SAT*D(result['price_aud'])*result['payday_count']).quantize(D('.01'),rounding=ROUND_HALF_UP)),'diagram':clean_diagram({'nodes':nodes,'edges':edges})}
-
-def calculate(session,ctx,value,check_node,force=False):
-    inputs=clean_inputs(value);result=evaluate(ctx,inputs)
-    result['funding_template']={'ready':False,'reason':'Assign a Distributor Wallet, add salary people, and connect Network Fee to estimate the first payday transaction.'}
-    if not inputs['schedule_set']:
-        result['funding_template']['reason']='Set the pay schedule at the top of Stage 2 first.';return result
-    if not inputs['distribution_id'] or not inputs['fee_edges'] or not inputs['people']:return result
-    try:
-        check_node()
-        from transaction_builder import builder_catalog
-        from fee_planner import live_coins
-        catalog=builder_catalog(session);ids={r['id'] for r in result['funding_paydays'][0]['sources']}
-        preview=funding_preview(result,inputs,catalog,live_coins(session,catalog,ids,force=force))
-        reserved=deepcopy(inputs);reserved['network_fees_aud']=str(D(inputs['network_fees_aud'])+D(preview['annual_fee_aud']))
-        result=evaluate(ctx,reserved);result['funding_template']=preview
-        result['warnings'].append('Network fee reserve includes '+preview['annual_fee_aud']+' AUD for the FY, assuming each payday has the first payday’s current estimated size/rate. Actual future UTXOs and fees can differ.')
-    except (ValueError,RuntimeError,OSError) as exc:result['funding_template']={'ready':False,'reason':str(exc)}
-    return result

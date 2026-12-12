@@ -9,6 +9,11 @@ from storage import data_directory,storage_lock
 from family_inputs import account_slot,smsf_slot
 from ownership_workspace import generation_access
 
+def statement_access(config, *, exclusive=False):
+    # Keep the lock outside data/, which a profile restore can replace.
+    return generation_access(Path(config).resolve().parent, 'statement-inputs', exclusive=exclusive)
+
+
 class StatementRecords:
     def __init__(self,config):
         self.config=Path(config);self.root=data_directory(config)/'statement-inputs';self.path=data_directory(config)/'statement-inputs.json'
@@ -38,9 +43,10 @@ class StatementRecords:
         self.root.mkdir(parents=True,exist_ok=True,mode=0o700)
         # Parsing is serial only for this account, outside the profile-wide lock.
         with generation_access(self.root,key.replace(':','-'),exclusive=True),tempfile.TemporaryDirectory(prefix='.statements-',dir=self.config.parent) as tmp:
-            tmp=Path(tmp);base=tmp/'base';base.mkdir();previous=self.read()['accounts'].get(key)
-            if previous:
-                with storage_lock(self.config):shutil.copytree(self.verify(previous),base/'accepted')
+            tmp=Path(tmp);base=tmp/'base';base.mkdir()
+            with statement_access(self.config):
+                previous=self.read()['accounts'].get(key)
+                if previous:shutil.copytree(self.verify(previous),base/'accepted')
             if existing and Path(existing).is_dir():shutil.copytree(existing,base/'browser')
             merged=tmp/'merged';result=retain(core,files,base,merged,zone,now)
             periods=set()
@@ -48,7 +54,7 @@ class StatementRecords:
                 side,fy,start,end=core.inspect_bitaroo_statement(p);periods.add((start,end,side))
             ends=[end.isoformat() for start,end,side in periods if (start,end,'BTC' if side=='AUD' else 'AUD') in periods]
             generation=uuid.uuid4().hex;row={'generation':generation,'statement_date':max(ends,default=None),'files':{p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in merged.iterdir()}}
-            with storage_lock(self.config):
+            with storage_lock(self.config), statement_access(self.config,exclusive=True):
                 data=self.read();old=data['accounts'].get(key);dest=self.root/generation
                 try:
                     shutil.copytree(merged,dest);dest.chmod(0o700)
@@ -66,7 +72,7 @@ class StatementRecords:
             if target.exists():shutil.rmtree(target)
             staged.rename(target)
     def overlay(self,uploads,input_dir,users):
-        with storage_lock(self.config):
+        with statement_access(self.config):
             data=self.read();valid={u['id'] for u in users}
             for key,row in data['accounts'].items():
                 uid=key.removesuffix(':smsf')
@@ -76,9 +82,10 @@ class StatementRecords:
         return uploads
     def dates(self):return {key:row['statement_date'] for key,row in self.read()['accounts'].items() if row.get('statement_date')}
     def discard(self,keys=None):
-        with storage_lock(self.config):
-            data=self.read()
+        with storage_lock(self.config), statement_access(self.config,exclusive=True):
+            data=self.read();removed=[]
             for key in list(data['accounts']):
                 if keys is not None and key not in keys:continue
-                row=data['accounts'].pop(key);shutil.rmtree(self.root/row['generation'],ignore_errors=True)
+                removed.append(data['accounts'].pop(key)['generation'])
             data['revision']+=1;self.write(data)
+            for generation in removed:shutil.rmtree(self.root/generation,ignore_errors=True)

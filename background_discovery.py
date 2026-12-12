@@ -8,7 +8,7 @@ import copy,json,threading,time
 from collections import deque
 from datetime import datetime,timezone
 from descriptor_store import DescriptorStore
-from descriptor_snapshot import history_ready,publish_history
+from descriptor_snapshot import history_ready,publish_history,fresh_history
 from node_wallets import NodeWalletLoader,REQUIRED
 from node_chain import RegistryRPC,configure
 from descriptor_chain import HistoryClient,scan
@@ -101,11 +101,13 @@ class BackgroundDiscovery:
                 w['name']=name;w['raw']['wallet_name']=name;used.add(name.casefold())
             wallets.sort(key=lambda w:w['name'].casefold())
             if epoch!=self.epoch:raise ValueError('Profile replaced; stale discovery discarded.')
-            if self.semantic(wallets,presentation=False)==self.semantic(old['wallets'],presentation=False) and history_ready(self.config,old):
+            if self.semantic(wallets,presentation=False)==self.semantic(old['wallets'],presentation=False) and fresh_history(self.config,old):
                 # A route/role change is not a new ledger. Keep the exact verified
                 # calculation inputs, including their saved scan fingerprint.
                 # Only current connection metadata changes; rename tasks remain
                 # frozen in their independent queue, never inferred from names.
+                try:__import__('ownership_refresh').check(self.config,old)
+                except ValueError as exc:self.log('Recorded ownership check deferred: '+str(exc))
                 retained=copy.deepcopy(old['wallets']);fresh_by_id={w['id']:w for w in wallets}
                 for w in retained:
                     for key in ('node_sources','watch_only','setup_name'):
@@ -160,6 +162,8 @@ class BackgroundDiscovery:
                 if epoch!=self.epoch:raise ValueError('Profile replaced; stale discovery discarded.')
                 if DescriptorStore.fingerprint(store.read())!=DescriptorStore.fingerprint(catalog):raise ValueError('Wallet catalog changed; discovery will retry.')
                 publish_history(self.config,catalog,snapshot)
+                try:__import__('ownership_refresh').check(self.config,catalog)
+                except ValueError as exc:self.log('Recorded ownership check deferred: '+str(exc))
                 self.notify(catalog)
             self.log('Public wallet discovery complete. Ownership is ready for review.')
         finally:

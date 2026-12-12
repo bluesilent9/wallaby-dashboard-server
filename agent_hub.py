@@ -16,7 +16,7 @@ from agent_rpc import PRIVATE
 
 from builder_workspace import serialised,BuilderWorkspace
 
-CAPS={'wallet_sync_offers_v1','wallet_policy_refresh_relay_v1','wallet_relay_v1','wallet_mobile_verification_v1','wallet_policy_refresh_cancel_v1','wallet_policy_refresh_batch_v1','wallet_archive_cancel_v1','wallet_rename_v1','archive_inventory_v1','wallet_archive_queue_v1','wallet_policy_refresh_v1','builder_cancellation_v1','node_identity','partial_signing','broadcast','automatic_broadcast_v1','wallet_transfer','wallet_retirement_v3','wallet_retirement_cancel_v1'}
+CAPS={'wallet_sync_offers_v1','wallet_policy_refresh_relay_v1','wallet_relay_v1','wallet_mobile_verification_v1','wallet_policy_refresh_cancel_v1','wallet_policy_refresh_batch_v1','wallet_archive_cancel_v1','wallet_rename_v1','archive_inventory_v1','wallet_archive_queue_v1','wallet_policy_refresh_v1','builder_cancellation_v1','node_identity','partial_signing','desktop_preparation_sign_v1','desktop_workflow_sign_v2','desktop_terminal_decline_v1','desktop_workflow_withdraw_v1','desktop_workflow_send_v2','desktop_workflow_auto_send_v1','broadcast','automatic_broadcast_v1','wallet_transfer','wallet_retirement_v3','wallet_retirement_cancel_v1'}
 def digest(value):return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode()).hexdigest()
 def canonical(value):
     raw=json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False)
@@ -75,6 +75,12 @@ class AgentHub:
             raw=canonical(state)
             if self.path.exists() and self.path.read_text()==raw:return
             if len(raw.encode())>64*1024*1024:raise ValueError('Agent exchange storage is full.')
+            if state.get('desktop_workflows_v2'):
+                # The Desktop approval ledger and its transport requests must
+                # become durable together before issuing an acknowledgement.
+                from password_auth import durable_json
+                durable_json(self.path,state,sort_keys=True)
+                return
             self.path.parent.mkdir(parents=True,exist_ok=True);temp=self.path.with_suffix('.tmp');temp.write_text(raw,encoding='utf-8');temp.chmod(0o600)
             with temp.open('rb') as f:os.fsync(f.fileno())
             os.replace(temp,self.path)
@@ -195,6 +201,7 @@ class AgentHub:
         return datetime.now(timezone.utc).isoformat().replace('+00:00','Z')
     @serialised
     def exchange(self,token,data,agent_version=None):
+        started=time.monotonic()
         if not isinstance(data,dict) or not {'version','outbox','known_vaults'}<=set(data) or set(data)-{'version','outbox','known_vaults','capabilities','node_info'} or type(data['version']) is not int or data['version']!=1:raise ValueError('Unsupported Agent exchange schema.')
         c=self.connection(token);node=c['node_id'];items=data['outbox'];known=data['known_vaults']
         if agent_version is not None:
@@ -209,6 +216,11 @@ class AgentHub:
         if unsupported:
             self.registry.diagnostic_log.append('Agent protocol','Unsupported capabilities: '+', '.join(unsupported)+'; Wallet Server '+__import__('version').LABEL+'; Agent '+str(c.get('agent_version','unknown'))+'.')
             raise ValueError('Unsupported Agent capabilities.')
+        from desktop_workflow_index import (WITHDRAW_CAP, WITHDRAW_RECEIPT, acknowledge_withdrawal,
+                                            withdrawn, withdrawal_proposals)
+        from desktop_workflow_v2 import TERMINAL_DECLINE
+        terminal_identity=self.registry.clients.node_connection(token,node) if TERMINAL_DECLINE in caps else None
+        terminal_device=terminal_identity['id'] if terminal_identity else None
         canonical(data)
         verified=[]
         for item in items:
@@ -220,7 +232,7 @@ class AgentHub:
             elif kind=='transaction_builder_psbt':
                 if not isinstance(p,dict) or set(p)!={'version','chain','psbt','transaction_hash','vault','review','stage','immutable'} or type(p['version']) is not int or p['version']!=1 or p['chain']!='main' or p['stage']!=2 or p['immutable'] is not True:raise ValueError('Invalid immutable Vault Builder export.')
                 public_vault(p['vault'])
-            elif kind not in ('wallet_mobile_verification_record','partial_sign_result','broadcast_result','node_identity','sign_result','wallet_transfer_result','wallet_transfer_preview','wallet_retirement_result','wallet_setup_identity','wallet_setup_contribution','wallet_setup_ack','wallet_setup_inventory','wallet_sync_preferences','builder_cancel_receipt','archive_queue_result','archive_inventory','wallet_rename_result','wallet_policy_refresh_result','wallet_policy_refresh_receipt','wallet_policy_refresh_cancel_result'):raise ValueError('Unsupported Agent outbox kind.')
+            elif kind!=WITHDRAW_RECEIPT and kind not in ('wallet_mobile_verification_record','partial_sign_result','broadcast_result','node_identity','sign_result','wallet_transfer_result','wallet_transfer_preview','wallet_retirement_result','wallet_setup_identity','wallet_setup_contribution','wallet_setup_ack','wallet_setup_inventory','wallet_sync_preferences','builder_cancel_receipt','archive_queue_result','archive_inventory','wallet_rename_result','wallet_policy_refresh_result','wallet_policy_refresh_receipt','wallet_policy_refresh_cancel_result'):raise ValueError('Unsupported Agent outbox kind.')
             verified.append(item)
         # Validate expensive PSBTs before taking the durable-store lock.
         exported={}
@@ -230,12 +242,17 @@ class AgentHub:
                 if len(leases)==1 and not exported:
                     from agent_transactions import validate_export
                     exported[item['id']]=(dict(leases[0]),validate_export(self,item['payload'],leases[0]))
-        for item in verified:
-            if item['kind']=='broadcast_result':
-                from agent_transactions import verify_broadcast_result
-                verify_broadcast_result(self,node,item['payload'])
-        previews={};obsolete_previews=set()
         previous=self.read()
+        for item in verified:
+            if item['kind']=='broadcast_result' and not withdrawn(previous,node,item['payload']):
+                from agent_transactions import verify_broadcast_result
+                try:
+                    verify_broadcast_result(self,node,item['payload'])
+                except (ValueError,KeyError,TypeError,OSError):
+                    self.workflow_delivery_event(previous,node,'broadcast_result_rejected',
+                                                 item['payload'],reason='node_verification',started=started)
+                    raise
+        previews={};obsolete_previews=set()
         for item in verified:
             if item['kind']=='wallet_transfer_preview' and node+':'+item['id'] not in previous['receipts']:
                 payload=item['payload']
@@ -277,6 +294,7 @@ class AgentHub:
         retirement_ready=delivery_checks(self,node)
         setup_proposals=self.permissions.proposals(node,token)+self.wallet_builder.proposals(node,token)
         accepted=[]
+        desktop_candidates={}
         with self.edit() as state:
             if token not in self.registry.connections:raise PermissionError('Agent reconnected during exchange validation. Retry on the new connection.')
             self.caps[node]=set(caps)
@@ -304,6 +322,13 @@ class AgentHub:
                     for v in self.leases.values():
                         if v['node_id']==node and v['user_id']==lease['user_id'] and v['draft_id']==lease['draft_id']:v['consumed']=True
                     state['exports'].setdefault(ident,dict(plan,outbox_id=item['id'],node_id=node,user_id=lease['user_id'],draft_id=lease['draft_id'],received_utc=self.utc()))
+                elif kind==WITHDRAW_RECEIPT:
+                    if WITHDRAW_CAP not in caps:raise ValueError('Agent did not advertise workflow withdrawal.')
+                    acknowledge_withdrawal(state,node,p)
+                    accepted.append(item['id']);continue
+                elif kind in ('partial_sign_result','broadcast_result') and withdrawn(state,node,p):
+                    # Drain this obsolete message without accepting a signature or broadcast receipt.
+                    accepted.append(item['id']);continue
                 elif receipt in state['receipts']:accepted.append(item['id']);continue
                 elif kind.startswith('wallet_setup_') or kind in ('wallet_mobile_verification_record','wallet_sync_preferences','builder_cancel_receipt','archive_queue_result','archive_inventory','wallet_rename_result','wallet_policy_refresh_result','wallet_policy_refresh_receipt','wallet_policy_refresh_cancel_result'):pass
                 elif kind=='vault_public':
@@ -313,8 +338,15 @@ class AgentHub:
                     if not isinstance(p,dict) or set(p)!={'ipv6'}:raise ValueError('Invalid node identity result.')
                     entry['ipv6']=ipv6(p['ipv6'])
                 elif kind in ('partial_sign_result','broadcast_result'):
-                    try:self.accept_result(state,node,kind,p)
+                    try:
+                        if isinstance(p,dict) and 'terminal_unattempted' in p:
+                            self.accept_result(state,node,kind,p,terminal_device=terminal_device)
+                        else:
+                            self.accept_result(state,node,kind,p)
                     except (ValueError,KeyError,TypeError):
+                        label='sign_result_rejected' if kind=='partial_sign_result' else 'broadcast_result_rejected'
+                        if self.workflow_delivery_event(state,node,label,p,reason='result_validation',started=started):
+                            raise
                         failures=getattr(self,'_transaction_rejection_times',{});key=(node,kind);now=time.monotonic()
                         if now-failures.get(key,-60)>=60:
                             self.registry.diagnostic_log.append('Transaction delivery','Result rejected · node='+node[:12]+' · kind='+kind+' · reason=transaction_result_validation_failed; no acknowledgement issued')
@@ -356,15 +388,33 @@ class AgentHub:
                         from wallet_retirement import deliverable
                         if not deliverable(state,key) or row['proposal']['phase']=='delete' and key not in retirement_ready:continue
                         row['delivered']=True;proposals.append(row['proposal']);continue
+                    if row.get('desktop_workflow_v2'):
+                        from desktop_workflow_v2 import deliverable
+                        if deliverable(self,state,row,caps):
+                            desktop_candidates[id(row['proposal'])]=key
+                            proposals.append(row['proposal'])
+                        continue
+                    if row.get('desktop_preparation'):
+                        if 'desktop_preparation_sign_v1' not in caps:continue
+                        prepared=state.get('desktop_preparations',{}).get(row['desktop_preparation'])
+                        if not prepared or prepared.get('cancelled'):
+                            continue
+                        if not row.get('delivered') and time.time()>=prepared['expires']:
+                            row['state']='error'
+                            continue
                     if row['kind']=='sign_psbt_partial' and 'partial_signing' in caps or row['kind']=='broadcast_transaction' and 'automatic_broadcast_v1' in caps:
                         row['delivered']=True;proposals.append(row['proposal'])
         # Only report acceptance after the durable hub edit completed. Duplicate
         # retries are acknowledged silently; no signature or payload is logged.
         for item in verified:
             if item['kind'] not in ('partial_sign_result','broadcast_result') or item['id'] not in accepted or node+':'+item['id'] in previous['receipts']:continue
-            payload=item['payload'];request=self.read()['requests'].get(payload['request_hash'],{})
-            outcome='verified' if request.get('state')=='complete' else 'agent_'+payload['status'] if payload['status'] in ('denied','error') else 'drained_after_cancellation'
-            self.registry.diagnostic_log.append('Transaction delivery','Result accepted · node='+node[:12]+' · kind='+item['kind']+' · request='+payload['request_hash'][:12]+' · outcome='+outcome+' · receipt stored; acknowledgement prepared')
+            payload=item['payload'];committed=self.read();request=committed['requests'].get(payload['request_hash'],{})
+            if withdrawn(committed,node,payload):continue
+            outcome={'complete':'verified','denied':'agent_denied','error':'agent_error'}.get(request.get('state'),'drained')
+            label='sign_result_accepted' if item['kind']=='partial_sign_result' else 'broadcast_result_accepted'
+            if not self.workflow_delivery_event(committed,node,label,payload,reason=outcome,started=started):
+                if outcome=='drained':outcome='drained_after_cancellation'
+                self.registry.diagnostic_log.append('Transaction delivery','Result accepted · node='+node[:12]+' · kind='+item['kind']+' · request='+payload['request_hash'][:12]+' · outcome='+outcome+' · receipt stored; acknowledgement prepared')
             if item['kind']=='broadcast_result' and outcome=='verified':getattr(self.registry,'history_changed',lambda:None)()
         # Read-only inventory refresh is outside the durable lock and waits for
         # both sides to finish. Presence, outbox and results continue throughout.
@@ -378,13 +428,64 @@ class AgentHub:
         renames=[__import__('wallet_renames').RenameQueue(self).proposal(node)] if 'wallet_rename_v1' in caps else []
         updates=__import__('wallet_policy_updates').proposals(self,node) if 'wallet_policy_refresh_v1' in caps else []
         mobile=__import__('mobile_agent_records').proposals(self,node,caps)
-        selected=(cancellations+setup_proposals+renames+archive+updates+proposals+mobile)[:16-len(hints)]+hints
+        withdrawals=withdrawal_proposals(self.read(),node) if WITHDRAW_CAP in caps else []
+        selected=(withdrawals+cancellations+setup_proposals+renames+archive+updates+proposals+mobile)[:16-len(hints)]+hints
+        if desktop_candidates:
+            from desktop_workflow_v2 import (ORDINARY_FINAL_HASH, automatic_broadcast_ready,
+                                             automatic_broadcast_request, deliverable)
+            first_handoffs=[]
+            with self.edit() as state:
+                if token not in self.registry.connections:
+                    raise PermissionError('Agent reconnected during exchange validation. Retry on the new connection.')
+                response=[]
+                for proposal in selected:
+                    approval=desktop_candidates.get(id(proposal))
+                    if approval is not None:
+                        row=state['requests'].get(approval)
+                        if (digest(proposal)!=approval or not row or row.get('node_deleted') or row['node_id']!=node
+                                or row['state']!='pending' or not deliverable(self,state,row,caps)):
+                            continue
+                        if automatic_broadcast_request(row) and not automatic_broadcast_ready(
+                                self.registry.health.status(c),c['rpc_methods'],ordinary=ORDINARY_FINAL_HASH in row):
+                            continue
+                        # Persist handoff only for proposals in this reply.
+                        # Cancellation and this write use the same ledger lock.
+                        if row.get('terminal_decline_device') and row['terminal_decline_device']!=terminal_device:
+                            continue
+                        if not row.get('delivered'):
+                            first_handoffs.append(approval)
+                            if row['kind']=='sign_psbt_partial' and terminal_device:
+                                row['terminal_decline_device']=terminal_device
+                        row['delivered']=True
+                    response.append(proposal)
+                selected=response
+            for approval in first_handoffs:
+                self.workflow_delivery_event(state,node,'agent_handoff',{'request_hash':approval},started=started)
         return {'version':1,'accepted':accepted,'proposals':selected}
     def transfer_proposal(self,state,row):
         raise ValueError('Wallet synchronisation is owned by directly paired Agents. Select receiving and approve locally on the Agent.')
     def sync_warnings(self):
         from wallet_retirement import warnings
         return warnings(self)
-    def accept_result(self,state,node,kind,p):
+    def workflow_delivery_event(self, state, node, name, payload, *, reason=None, started=None):
+        from workflow_diagnostics import event
+        key=payload.get('request_hash') if isinstance(payload,dict) else None
+        request=state['requests'].get(key) if isinstance(key,str) else None
+        scope=request.get('desktop_workflow_v2') if request and request['node_id']==node else None
+        if scope:
+            event(self.registry.diagnostic_log,name,workflow=scope.rsplit(':',1)[-1],
+                  approval=key,node=node,reason=reason,started=started)
+            return True
+        return False
+
+    def accept_result(self,state,node,kind,p,*,terminal_device=None):
+        row=state['requests'].get(p.get('request_hash')) if isinstance(p,dict) and isinstance(p.get('request_hash'),str) else None
+        if row and row.get('desktop_workflow_v2'):
+            from desktop_workflow_v2 import accept_result as accept_workflow_result
+            return accept_workflow_result(state,node,kind,p,terminal_device=terminal_device)
+        if row and row.get('desktop_preparation'):
+            if kind!='partial_sign_result':raise ValueError('Unexpected Desktop transaction result.')
+            from desktop_preparation import accept_result as accept_desktop_result
+            return accept_desktop_result(state,node,p)
         from agent_transactions import accept_result
         return accept_result(self,state,node,kind,p)

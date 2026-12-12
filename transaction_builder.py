@@ -18,10 +18,10 @@ def funded_vault(wallet,chain):
     return False
 
 def builder_catalog(session,price=None,*,view_only=False):
-    if not view_only and not session.access().get('templates_ready',session.access().get('ownership_ready')):raise ValueError('Complete Ownership and save all assignments first.')
+    if not view_only and session.access().get('ownership_assignment_required',False):raise ValueError('Assign the newly discovered wallets in Ownership before creating a transaction.')
     family=session.family();store=FamilyStore(session.preferences_path).snapshot()
     public_store=DescriptorStore(session.preferences_path).read();chain=planning_history(session,public_store)
-    owners={r['id']:r for r in family['ownership']};users={u['id']:u for u in family['users']}
+    owners={r['id']:r for r in __import__('ownership').canonical_snapshot(session.preferences_path,store)['ownership']};users={u['id']:u for u in family['users']}
     entries={e['id']:e for e in (family.get('address_book') or {}).get('entries',[]) if e.get('kind') in ('descriptor','wallet','bitaroo')}
     balances={}
     # Ownership persisted these exact, reconstructed balances. Opening a

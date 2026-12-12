@@ -10,7 +10,7 @@ from pathlib import Path
 from storage import storage_lock,data_directory
 
 LOCK=threading.RLock()
-KINDS={'wallet':'Wallet Builder','transaction':'Transaction Builder'}
+KINDS={'wallet':'Wallet Builder','transaction':'Transaction Builder','policy':'Vault policy'}
 def stamp():return datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z')
 def digest(v):return hashlib.sha256(json.dumps(v,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode()).hexdigest()
 def serialised(fn):
@@ -32,13 +32,13 @@ def clean_draft(kind,value):
  from agent_rpc import clean_json
  if not isinstance(value,dict):raise ValueError('Invalid builder draft.')
  value,_=clean_json(value,2*1024*1024)
- allowed={'name','type','threshold','count','roles','vault'} if kind=='wallet' else {'draftId','nodes','edges','template','imported_id'}
+ allowed={'name','type','threshold','count','roles','vault'} if kind in ('wallet','policy') else {'draftId','nodes','edges','template','imported_id'}
  if set(value)-allowed:raise ValueError('Unexpected builder draft fields.')
  if kind=='transaction' and 'nodes' in value:
   from transaction_templates import clean_diagram
   clean=clean_diagram({'nodes':value['nodes'],'edges':value.get('edges',[])})
   value.update(clean)
- if kind=='wallet':
+ if kind in ('wallet','policy'):
   if value.get('type','0') not in ('0','1','2','3'):raise ValueError('Invalid wallet policy choice.')
   if not isinstance(value.get('roles',[]),list) or len(value.get('roles',[]))>15:raise ValueError('Invalid signer drafts.')
  return value
@@ -60,6 +60,9 @@ class BuilderWorkspace:
     w['operations']=[ident for ident in w['operations'] if not rows.get(ident,{}).get('workspace_id') or rows[ident]['workspace_id']==w['id']]
    for ident,row in rows.items():
     if row.get('workspace_id')==w['id'] and ident not in w['operations']:w['operations'].append(ident)
+  linked=s['workspaces'].get('wallet',{})
+  if linked.get('renewal') and not linked.get('cancellation_id') and 'policy' not in s['workspaces']:
+   s['workspaces']['policy']=s['workspaces'].pop('wallet');s['workspaces']['policy']['kind']='policy'
   return s
  def write(self,s):
   raw=json.dumps(s,ensure_ascii=True,allow_nan=False)
@@ -97,12 +100,14 @@ class BuilderWorkspace:
     own_pending=(not row['operations'] and not row.get('cancellation_id') and type(sent.get('revision')) is int and row['revision']==sent['revision']+1 and row['draft']==sent.get('draft'))
     if not own_pending:raise ValueError('Builder changed in another browser. Reload it before editing.')
    if kind=='transaction' and s['workspaces'].get('wallet',{}).get('renewal') and clean!=row['draft']:raise ValueError('Complete or cancel the linked vault policy in Wallet Builder first.')
-   if kind=='wallet' and row.get('renewal'):
+   if kind in ('wallet','policy') and row.get('renewal'):
     prior=row['draft'];r=row['renewal']
     if r.get('approval') and clean!=prior:raise ValueError('The submitted vault policy is locked while Agents review it.')
     if any(clean.get(k)!=prior.get(k) for k in ('name','type','threshold','count')) or len(clean.get('roles',[]))!=len(r['roles']):raise ValueError('Renewal preserves the existing wallet name, quorum and signing roles.')
     for i,(proposed,fixed) in enumerate(zip(clean['roles'],r['roles'])):
      if any(proposed.get(k)!=prior['roles'][i].get(k) for k in ('name','node_id','storage')):raise ValueError('The existing signing role cannot be replaced during a vault refresh.')
+   phase=s['workspaces'].get('policy',{}).get('renewal',{}).get('approval')
+   if kind=='transaction' and phase and clean!=row['draft']:raise ValueError('Wait for policy approval or cancel the vault policy before editing this transaction.')
    row['draft']=clean;row['revision']+=1;row['updated_utc']=stamp();self.write(s);return copy.deepcopy(row)
  @serialised
  def attach(self,user,kind,operation):
@@ -133,6 +138,8 @@ class BuilderWorkspace:
  def cancel(self,hub,user,kind,confirmed=False):
   if confirmed is not True:raise ValueError('Confirm cancellation first.')
   s=self.read();row=s['workspaces'].get(kind)
+  if kind=='transaction' and s['workspaces'].get('policy',{}).get('owner_id')==user:
+   __import__('vault_refresh').cancel(hub,user);s=self.read();row=s['workspaces'].get(kind)
   if not row or row['owner_id']!=user:raise ValueError('Only the builder creator can cancel it.')
   if row.get('cancellation_id'):return self.snapshot(user,kind,hub.registry)
   if kind=='transaction' and row['operations']:
@@ -151,7 +158,7 @@ class BuilderWorkspace:
    t=targets.setdefault(node,{'hostname':nodes.get(node,node),'operations':[],'request_hashes':[],'exports':[]})
    if operation and operation not in t['operations']:t['operations'].append(operation)
    if request_hash and request_hash not in t['request_hashes']:t['request_hashes'].append(request_hash)
-  if kind=='wallet':
+  if kind in ('wallet','policy'):
    for operation in row['operations']:
     setup=setups.get(operation,{})
     for node in setup.get('delivered_nodes',[]):add(node,operation,operation)
@@ -177,7 +184,7 @@ class BuilderWorkspace:
      e=exports[operation];t['exports'].append({'outbox_id':e['outbox_id'],'txid':e['txid'],'psbt_sha256':hashlib.sha256(__import__('base64').b64decode(e['psbt'],validate=True)).hexdigest()})
   batch_id=uuid.uuid4().hex
   for node,t in targets.items():
-   p={'kind':'builder_cancel','version':1,'builder':kind,'workspace_id':row['id'],'cancellation_id':batch_id,'operations':sorted(t['operations']),'request_hashes':sorted(t['request_hashes']),'exports':t['exports'],'require_local_authorisation':True,'backup_option':True}
+   p={'kind':'builder_cancel','version':1,'builder':'wallet' if kind=='policy' else kind,'workspace_id':row['id'],'cancellation_id':batch_id,'operations':sorted(t['operations']),'request_hashes':sorted(t['request_hashes']),'exports':t['exports'],'require_local_authorisation':True,'backup_option':True}
    p['request_id']=digest(p);t['proposal']=p;t['request_hash']=digest(p)
   # Stop Wallet Server coordination durably before withdrawing any original requests.
   with storage_lock(self.config):
@@ -194,7 +201,7 @@ class BuilderWorkspace:
   for ident,batch in self.read()['cancellations'].items():
    if batch.get('withdrawn'):continue
    operations=batch.get('operations',[]);user=batch['owner_id']
-   if batch['kind'] in ('transaction','wallet'):
+   if batch['kind'] in ('transaction','wallet','policy'):
     from builder_destinations import Destinations
     destinations=Destinations(self.config)
     with storage_lock(self.config):
@@ -202,7 +209,7 @@ class BuilderWorkspace:
      for d in state['destinations'].values():
       if d.get('workspace_id')==batch['workspace_id'] or d.get('renewal_workspace_id')==batch['workspace_id']:d.update(policy_requests_started=False,policy_cancelled=True)
      if state['destinations']:destinations.write(state)
-   if batch['kind']=='wallet':
+   if batch['kind'] in ('wallet','policy'):
     with hub.edit() as state:
      for request in state['requests'].values():
       if request.get('renewal_workspace_id')==batch['workspace_id'] and request.get('state')=='pending':request.update(state='cancelled',message='Vault renewal cancelled on Wallet Server; retain any already approved policies.')
@@ -254,7 +261,7 @@ def validate(state,users):
   phase=w.get('renewal',{}).get('approval')
   if phase:
    tx=state['workspaces'].get('transaction',{})
-   if kind!='wallet' or tx.get('id')!=w['renewal'].get('transaction_workspace') or tx.get('owner_id')!=w['owner_id'] or not re.fullmatch('receive-[0-9a-f]{32}',str(phase.get('destination',''))) or type(phase.get('height')) is not int or not 0<phase['height']<500000000:raise ValueError('Invalid linked policy approval archive.')
+   if kind not in ('wallet','policy') or tx.get('id')!=w['renewal'].get('transaction_workspace') or tx.get('owner_id')!=w['owner_id'] or not re.fullmatch('receive-[0-9a-f]{32}',str(phase.get('destination',''))) or type(phase.get('height')) is not int or not 0<phase['height']<500000000:raise ValueError('Invalid linked policy approval archive.')
    participants=phase.get('participants')
    if not isinstance(participants,dict) or not 1<=len(participants)<=256:raise ValueError('Invalid policy approval participants.')
    for node,row in participants.items():

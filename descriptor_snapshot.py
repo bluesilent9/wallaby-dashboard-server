@@ -15,7 +15,7 @@ from pathlib import Path
 from descriptor_store import DescriptorStore
 from storage import data_directory
 
-MAX_AGE_SECONDS = 24 * 3600
+MAX_AGE_SECONDS = 30 * 60
 
 @contextmanager
 def exclusive(path):
@@ -114,3 +114,9 @@ def publish_history(config,catalog,snapshot):
             os.replace(temp,root/(fingerprint+'.json'))
         finally:
             if temp:temp.unlink(missing_ok=True)
+
+def fresh_history(config,catalog,now=None):
+    """A complete ledger checked within the shared thirty-minute window."""
+    from builder_history import read
+    value=read(config,DescriptorStore.fingerprint(catalog))
+    return bool(value and valid(value,DescriptorStore.fingerprint(catalog),now or datetime.now(timezone.utc)))

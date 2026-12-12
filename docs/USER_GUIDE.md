@@ -1,3 +1,5 @@
+> **Build 44** serves authenticated APIs only. Use Wallaby Wallet Desktop Build 30 or later for Salary Builder. Browser access instructions below describe historical builds. Use [the Build 44 README](../README.md) for browser-free account enrolment.
+
 # Current wallet synchronisation
 
 Server Build 20 uses Agent-owned direct wallet discovery and Agent Build 101's advisory display. Server hints are grey, directly verified usable routes are green and Agent-local denials are red. The Server does not filter snapshots using denial lists. Hints disappear when their source disconnects and the next snapshot arrives. See [advisory snapshots](SYNC_ADVISORY.md). Pair the Agents directly and select/review receiving on the receiving Agent. Wallet Server no longer schedules routine wallet offers or retries, including restoration copy transfers. Explicit archive, rename, extinction and policy requests still originate here and require their existing local Agent approvals. See [Agent-owned sync](AGENT_OWNED_SYNC.md).
@@ -421,7 +423,7 @@ Archive this Wallet does not require a fully checked or synchronised blockchain.
 
 Vault receiving previews (Build 78)
 
-Choose and calculate a refresh height in Wallet Builder, then open Address Book to compare its proposed new address in green. Complete Wallet Builder and local Agent policy approvals before sending Bitcoin. Left shows the current address in normal text and older addresses in red. An installed, unexpired address stays green until its first confirmed funding. An address that has been funded does not become green again after spending. New wallet builds gain a preview only after all public keys have arrived and their exact policy is assembled. Address Book cannot generate ordinary addresses for vault wallets.
+Choose and calculate a refresh height from the Vault option on the Transaction Builder arrow. Its calendar, timezone map, editable height and estimates are shared with Wallet Builder. Open Address Book to compare the proposed address in green. Request and complete local Agent policy approvals from Transaction Builder before preparing the payment. Wallet Builder creates new wallets; it is no longer a step in refreshing an existing one. Left shows the current address in normal text and older addresses in red. An installed, unexpired address stays green until its first confirmed funding. An address that has been funded does not become green again after spending. New wallet builds gain a preview only after all public keys have arrived and their exact policy is assembled. Address Book cannot generate ordinary addresses for vault wallets.
 
 Vault refresh handoff (Build 79)
 

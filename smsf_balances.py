@@ -19,6 +19,7 @@ def entity_snapshot(snapshot,accounts):
     return transformed,{uid+':smsf':a for uid,a in accounts.items() if uid in owners}
 
 def add_smsf_balances(merged,core,chain,historical,accounts,other,snapshot,settings,console,emit,rank,client,base_ownership,shared_allocations=None,shared_policies=None):
+    snapshot=__import__('wallet_names').calculation_snapshot(snapshot)
     fund_snapshot,fund_accounts=entity_snapshot(snapshot,accounts)
     if not fund_snapshot['users']:return
     core.WalletOwnership=base_ownership

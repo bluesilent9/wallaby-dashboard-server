@@ -20,6 +20,9 @@ class Refresh(unittest.TestCase):
   def raw(name,bodies):return {'wallet_name':name,'descriptors':[{'desc':body+'#'+checksum(body),'range':[0,99],'next_index':1,'active':True,'internal':i==1,'timestamp':1} for i,body in enumerate(bodies)]}
   monitor=raw('Logical vault',['wsh(and_v(v:after(1000000),multi(3,'+','.join(k+'/'+str(branch)+'/*' for k in masters)+')))' for branch in (0,1)])
   self.f.wallet=clean_wallet(monitor);self.f.wallet['setup_name']='Logical vault';self.f.wallet['node_sources']=[{'node_id':self.f.a['node_id'],'hostname':'first','wallet_name':'Logical vault'}];self.f.rid=resource_id('descriptor',self.f.wallet['id']);DescriptorStore(self.f.config).replace_node_wallets([self.f.wallet])
+  with FamilyStore(self.f.config).transaction() as family:
+   for row in family['ownership']:
+    if row['kind']=='descriptor':row.update(id=self.f.rid,source=self.f.wallet['id'],name='Logical vault')
   for i,key in enumerate(masters):
    node=list(self.accounts)[i%2];name='Role '+str(i+1);w=clean_wallet(raw(name,['wpkh('+key+'/'+str(branch)+'/*)' for branch in (0,1)]));self.accounts[node].append({'name':name,'id':w['id'],'raw':w['raw'],'private_keys_enabled':True,'scanning':False,**({'archive_id':str(i)*64,'signing_only':True} if i>=3 else {})})
   for node,accounts in self.accounts.items():
@@ -27,7 +30,7 @@ class Refresh(unittest.TestCase):
   self.hub.registry.rpc.call=self.rpc
   self.work,self.dest=self.f.transaction()
   with patch.object(self.checks,'ensure',return_value={}):start(self.hub,self.f.user,self.f.rid,self.dest['id'])
-  self.w=self.work.owned(self.f.user,'wallet');self.scan()
+  self.w=self.work.owned(self.f.user,'policy');self.scan()
   from relay_fixtures import signed_mesh
   signed_mesh(self.f)
  def rpc(self,node,method,params=None,wallet=None,**kw):
@@ -63,14 +66,14 @@ class Refresh(unittest.TestCase):
  def test_both_agent_and_storage_changes_are_rejected_by_save(self):
   for field,value in (('node_id',self.f.a['node_id']),('storage','disc'),('name','Other signer')):
    draft=copy.deepcopy(self.w['draft']);draft['roles'][0][field]=value
-   with self.assertRaisesRegex(ValueError,'cannot be replaced'):self.work.save(self.f.user,'wallet',{'id':self.w['id'],'revision':self.w['revision'],'draft':draft})
+   with self.assertRaisesRegex(ValueError,'cannot be replaced'):self.work.save(self.f.user,'policy',{'id':self.w['id'],'revision':self.w['revision'],'draft':draft})
  def test_vault_estimator_changes_can_still_be_saved(self):
-  draft=copy.deepcopy(self.w['draft']);draft['vault']={'height':1000100};saved=self.work.save(self.f.user,'wallet',{'id':self.w['id'],'revision':self.w['revision'],'draft':draft});self.assertEqual(saved['draft']['vault'],draft['vault']);self.assertEqual(saved['draft']['roles'],self.w['draft']['roles'])
+  draft=copy.deepcopy(self.w['draft']);draft['vault']={'height':1000100};saved=self.work.save(self.f.user,'policy',{'id':self.w['id'],'revision':self.w['revision'],'draft':draft});self.assertEqual(saved['draft']['vault'],draft['vault']);self.assertEqual(saved['draft']['roles'],self.w['draft']['roles'])
  def test_success_preserves_all_keys_and_names_and_does_not_create_new_keys(self):
   sessions=copy.deepcopy(self.hub.wallet_builder.read()['sessions'])
   result=finish(self.hub,self.f.user,1000100)
   dest=Destinations(self.f.config).get(result['destination']);from policy_accounts import keys
-  self.assertEqual(keys({'descriptors':dest['descriptors']}),keys(self.f.wallet['raw']));self.assertEqual(self.hub.wallet_builder.read()['sessions'],sessions);self.assertNotIn('wallet',self.work.read()['workspaces']);self.assertEqual(dest['archive_roles'],[])
+  self.assertEqual(keys({'descriptors':dest['descriptors']}),keys(self.f.wallet['raw']));self.assertEqual(self.hub.wallet_builder.read()['sessions'],sessions);self.assertNotIn('policy',self.work.read()['workspaces']);self.assertEqual(dest['archive_roles'],[])
  def test_cancel_with_missing_signer_leaves_transaction_unchanged(self):
   before=copy.deepcopy(self.work.read()['workspaces']['transaction']);self.accounts[self.f.a['node_id']]=[];self.scan();cancel(self.hub,self.f.user);self.assertEqual(self.work.read()['workspaces']['transaction'],before)
 
@@ -93,7 +96,7 @@ class Refresh(unittest.TestCase):
       if account['name']=='Logical vault':account['raw']=raw
     self.work,self.dest=self.f.transaction()
     with patch.object(self.checks,'ensure',return_value={}):start(self.hub,self.f.user,self.f.rid,self.dest['id'])
-    self.w=self.work.owned(self.f.user,'wallet');self.scan()
+    self.w=self.work.owned(self.f.user,'policy');self.scan()
   from relay_fixtures import signed_mesh
   signed_mesh(self.f);self.assertEqual(self.w['draft']['name'],'Logical vault')
   self.assertEqual(len(addresses),3)
@@ -106,9 +109,9 @@ class Refresh(unittest.TestCase):
    c=http.client.HTTPConnection('::1',server.server_port,timeout=5);c.request(method,path,json.dumps(body) if body is not None else None,{'X-Session-Token':session.token,'Content-Type':'application/json'});r=c.getresponse();data=json.loads(r.read());c.close();return r.status,data
   try:
    with patch.object(self.checks,'ensure',return_value={}) as ensure:
-    code,data=request('GET','/api/wallet-builder');self.assertEqual(code,200);self.assertTrue(data['renewal_signers']['complete']);self.assertEqual(len(data['renewal_signers']['roles']),5);ensure.assert_not_called()  # Status is passive; visible-page discovery starts checks.
-    self.accounts[self.f.a['node_id']]=[];self.scan();code,data=request('GET','/api/wallet-builder');self.assertFalse(data['renewal_signers']['complete'])
-    code,data=request('POST','/api/wallet-builder/renewal-finish',{'height':1000100});self.assertEqual(code,400);self.assertIn('Every existing signer',data['error']);self.assertTrue(self.work.owned(self.f.user,'wallet')['renewal'])
+    code,data=request('GET','/api/builder/vault-state');self.assertEqual(code,200);self.assertTrue(data['signers']['complete']);self.assertEqual(len(data['signers']['roles']),5);self.assertTrue(ensure.called)  # Transaction policy status queues a read-only signer check.
+    self.accounts[self.f.a['node_id']]=[];self.scan();code,data=request('GET','/api/builder/vault-state');self.assertFalse(data['signers']['complete'])
+    code,data=request('POST','/api/builder/vault-approve',{'height':1000100});self.assertEqual(code,400);self.assertIn('Every existing signer',data['error']);self.assertTrue(self.work.owned(self.f.user,'policy')['renewal'])
   finally:server.shutdown();server.server_close();thread.join(3)
 
  def test_fresh_public_keys_override_old_cached_wallet_with_same_name(self):

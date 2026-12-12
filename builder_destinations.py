@@ -123,8 +123,8 @@ class Destinations:
         for ident in set(ids):
             base=self.get(ident)['base'] if str(ident).startswith('receive-') else ident
             counts[base]=counts.get(base,0)+1
-        if any(n>2 for n in counts.values()):raise ValueError('Only two cards for a funded vault wallet can be added.')
-        if any(n>1 and not wallets.get(base,{}).get('funded_vault') for base,n in counts.items()):raise ValueError('Only funded vault wallets can have a second diagram card.')
+        if any(n>2 for n in counts.values()):raise ValueError('Only two cards for the same wallet can be added.')
+        if any(n>1 and wallets.get(base,{}).get('kind')!='descriptor' for base,n in counts.items()):raise ValueError('Only active Bitcoin wallets can have a second diagram card.')
         for ident in set(ids):
             if not str(ident).startswith('receive-'):continue
             d=self.get(ident);base=wallets.get(d['base'])

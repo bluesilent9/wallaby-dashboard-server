@@ -46,7 +46,7 @@ class SavedOwnership(unittest.TestCase):
   with self.assertRaisesRegex(ValueError,'Saved Bitcoin history'):planning_history(self.session,DescriptorStore(self.config).read())
  def test_restored_linked_builder_drafts_survive_stale_history_and_inventory_reload(self):
   from test_build80 import GroupedApproval
-  f=GroupedApproval();f.setUp();self.addCleanup(f.doCleanups);f.begin();saved=f.work.read();restored=BuilderWorkspace(f.f.f.config);self.assertEqual(restored.owned(f.user,'wallet')['renewal']['approval'],saved['workspaces']['wallet']['renewal']['approval']);self.assertEqual(restored.owned(f.user,'transaction')['draft'],saved['workspaces']['transaction']['draft'])
+  f=GroupedApproval();f.setUp();self.addCleanup(f.doCleanups);f.begin();saved=f.work.read();restored=BuilderWorkspace(f.f.f.config);self.assertEqual(restored.owned(f.user,'policy')['renewal']['approval'],saved['workspaces']['policy']['renewal']['approval']);self.assertEqual(restored.owned(f.user,'transaction')['draft'],saved['workspaces']['transaction']['draft'])
  def test_http_start_allows_saved_assignments_without_current_history(self):
   server,pool=create_server(Path(self.f.tmp.name)/'web',0,self.config);pool.nodes.health.closed=True;pool.nodes=self.f.registry;t=threading.Thread(target=server.serve_forever,daemon=True);t.start();session=pool.create();session.select_user(self.user)
   try:

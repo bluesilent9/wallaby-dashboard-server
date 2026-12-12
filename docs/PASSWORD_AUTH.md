@@ -27,7 +27,18 @@ A paired phone uses its existing device Bearer token on `/mobile/v1/auth/info {}
 
 Pending exchanges are in memory, limited to 128, expire after 120 seconds and are bound to the exact browser/device workspace. Finishing consumes the exchange before verification to prevent replay. Limits are 10 starts/minute per user and per workspace. Setup/records persist atomically in `data/password-auth.json`, mode 0600, under a dedicated lock; background inventory writers cannot stall a normal read-only login. Profile backup includes these OPAQUE setup/registration records but no active sessions, blindings, session keys or passwords. Restoring a pre-password profile prompts enrollment; restoring a password-bearing profile restores its passwords. An older backup can roll account credentials back, so profile restore remains a privileged household action. Treat backups as sensitive: stolen OPAQUE server records/secrets can allow offline guessing of weak passwords. OPAQUE is password-hiding, not protection from weak passwords or a compromised client.
 
-No automatic password-reset bypass is introduced. A deliberate household recovery process can be designed separately.
+## Administrative recovery for Desktop template vaults
+
+If an account password must be revoked, run the local recovery tool as the Wallet Server service account on the Server. Supply that account’s stable UUID.
+
+```sh
+sudo -u wallaby-wallet-server python3 /usr/lib/wallaby-wallet-server/reset_account_password.py \
+  --config /var/lib/wallaby-wallet-server/config.cfg --user-id ACCOUNT_UUID
+```
+
+Enrol a new password through the existing browser account setup. Sign in to Desktop with the new password and use its template recovery dialog with the previous password. The existing encrypted vault is preserved across revocation and enrolment. The Server receives only the replacement encrypted wrap from the recovery dialog. A missing previous password leaves that vault locked.
+
+Normal Desktop password changes use a recent sign-in and commit the replacement credential and vault wrap together. The committing session stays active and other sessions must sign in again. Profile backups include the paired OPAQUE state and encrypted vaults. A profile import that would remove an existing vault or substitute a different vault identity is rejected.
 
 ## Concurrent users (Build 3)
 

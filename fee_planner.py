@@ -110,9 +110,11 @@ def plan(edges,catalog,coins,change_scripts=None,details=False,fixed=None):
     for uid in sources:
         if uid in maxima:
             change[uid]=Script(b'');continue
+        if uid in change_scripts:
+            change[uid]=change_scripts[uid];continue
         address=wallets[uid].get('address')
         if not valid_address(address):raise ValueError('A funding wallet needs a known receiving/change script for this estimate.')
-        change[uid]=change_scripts.get(uid) or Script(bytes(wallets[uid].get('change_script_size',max(34,len(address_to_scriptpubkey(address).data)))))
+        change[uid]=Script(bytes(wallets[uid].get('change_script_size',max(34,len(address_to_scriptpubkey(address).data)))))
     ordered={uid:sorted(coins.get(uid,[]),key=lambda c:(-c['value'],c['txid'],c['vout'])) for uid in sources}
     seen=set()
     for rows in ordered.values():
@@ -160,6 +162,56 @@ def plan(edges,catalog,coins,change_scripts=None,details=False,fixed=None):
     if details:result.update(selected=selected,changes=changes,outputs=outputs,resolved_edges=edges)
     return result
 
+def checked_coins(client,wallet,seen,limit=None,*,defer_parent=False):
+    from node_chain import satoshis
+    utxos=[];locked=0;tip=None
+    rows=client.wallet_unspent(wallet)
+    if limit is not None and len(rows)>limit:
+        raise ValueError('Wallet has too many inputs for a bounded preview.')
+    for row in rows:
+        if int(row.get('confirmations',0))<1 or not row.get('safe',True):continue
+        txid=row['txid'];vout=row['vout'];value=satoshis(row['amount']);raw=row['scriptPubKey'];keyout=(txid,vout)
+        if type(vout) is not int or vout<0 or value<=0:raise ValueError('Invalid node UTXO')
+        if not row.get('solvable',False):continue
+        parent={}
+        if not defer_parent:
+            client.hints[txid]=wallet['node_sources']
+            tx=client.transaction(txid)
+            if not vout<len(tx.vout) or tx.vout[vout].value!=value or tx.vout[vout].script_pubkey.data.hex()!=raw:raise ValueError('Node UTXO did not match its raw transaction.')
+            if len(tx.vin)==1 and tx.vin[0].txid==b'\0'*32 and int(row['confirmations'])<100:continue
+            parent={'raw_tx':tx.serialize().hex()}
+        if keyout in seen:raise ValueError('Overlapping wallet UTXOs cannot be counted twice.')
+        seen.add(keyout)
+        if Script(bytes.fromhex(raw)).script_type()=='p2sh':
+            policies=[r['desc'] for r in wallet['raw']['descriptors']]
+            if not any(d.startswith(('sh(wpkh(','combo(')) for d in policies) or any(d.startswith('sh(') and not d.startswith('sh(wpkh(') for d in policies):raise ValueError('Wrapped input policy needs more size information.')
+        if Script(bytes.fromhex(raw)).script_type()=='p2tr':
+            from descriptor_policy import parse_policy
+            if any(bool(parse_policy(r['desc'].split('#')[0])[0].taptree) for r in wallet['raw']['descriptors'] if r['desc'].startswith('tr(')):raise ValueError('Taproot script-path inputs need signing-size information before estimating fees.')
+        extra={}
+        if Script(bytes.fromhex(raw)).script_type()=='p2wsh':
+            from vendor.embit.descriptor import Descriptor
+            from multisig_psbt import witness_policy
+            d=Descriptor.from_string(str(row.get('desc','')))
+            if d.is_wildcard or d.script_pubkey().data.hex()!=raw or not d.witness_script():raise ValueError('Core must provide the concrete public descriptor for this input.')
+            ws=d.witness_script().data;p=witness_policy(ws)
+            if p['height']:
+                if tip is None and defer_parent:
+                    tip=client.height
+                if tip is None:
+                    tips=[client.rpc.call(r['node_id'],'getblockchaininfo',[]).get('blocks',0) for r in wallet['node_sources'] if r['node_id'] in {n['id'] for n in client.nodes()}]
+                    if not tips:raise ValueError('No connected node can verify the current vault height.')
+                    tip=max(tips)
+                if tip<p['height']:locked+=value;continue
+            fields={b'\x05'.hex():ws.hex()}
+            for k in d.keys:
+                if k.origin:fields[(b'\x06'+k.get_public_key().sec()).hex()]=(k.origin.fingerprint+b''.join(i.to_bytes(4,'little') for i in k.origin.derivation)).hex()
+            extra={'psbt_fields':fields,'height':p['height'] or 0}
+            weight=164+compact_size((1 if p['dummy'] else 0)+p['threshold']+1)+(1 if p['dummy'] else 0)+p['threshold']*74+compact_size(len(ws))+len(ws);witness=True
+        else:weight,witness=input_weight(raw)
+        utxos.append({'txid':txid,'vout':vout,'value':value,'weight':weight,'witness':witness,'script':raw,**parent,**extra})
+    return utxos,locked
+
 def live_coins(session,catalog,source_ids,force=False):
     store=DescriptorStore(session.preferences_path);chain=planning_history(session,store.read());scripts=known_scripts(chain)
     raw_wallets={w['id']:w for w in store.read()['wallets']}
@@ -168,53 +220,14 @@ def live_coins(session,catalog,source_ids,force=False):
     with _LOCK:
         cached=_CACHE.get(key)
         if not force and cached and time.monotonic()-cached[0]<30:return cached[1]
-    from node_chain import NodeChain,RegistryRPC,satoshis
+    from node_chain import NodeChain,RegistryRPC
     client=NodeChain(RegistryRPC(session.node_registry),store.read())
     result=LiveCoins();seen=set()
     for uid in source_ids:
         wallet=by_resource.get(uid)
         if not wallet:raise ValueError('Only descriptor wallets can fund this transaction.')
         wallet['node_sources']=raw_wallets[wallet['id']].get('node_sources',[])
-        utxos=[];locked=0;tip=None
-        for row in client.wallet_unspent(wallet):
-            if int(row.get('confirmations',0))<1 or not row.get('safe',True):continue
-            txid=row['txid'];vout=row['vout'];value=satoshis(row['amount']);raw=row['scriptPubKey'];keyout=(txid,vout)
-            if type(vout) is not int or vout<0 or value<=0:raise ValueError('Invalid node UTXO')
-            client.hints[txid]=wallet['node_sources']
-            tx=client.transaction(txid)
-            if not vout<len(tx.vout) or tx.vout[vout].value!=value or tx.vout[vout].script_pubkey.data.hex()!=raw:raise ValueError('Node UTXO did not match its raw transaction.')
-            # listunspent is Core's authoritative wallet ownership check. Do not
-            # restrict it to scripts in an earlier Wallet Server snapshot.
-            if not row.get('solvable',False):continue
-            if len(tx.vin)==1 and tx.vin[0].txid==b'\0'*32 and int(row['confirmations'])<100:continue
-            if keyout in seen:raise ValueError('Overlapping wallet UTXOs cannot be counted twice.')
-            seen.add(keyout)
-            if Script(bytes.fromhex(raw)).script_type()=='p2sh':
-                policies=[r['desc'] for r in wallet['raw']['descriptors']]
-                if not any(d.startswith(('sh(wpkh(','combo(')) for d in policies) or any(d.startswith('sh(') and not d.startswith('sh(wpkh(') for d in policies):raise ValueError('Wrapped input policy needs more size information.')
-            if Script(bytes.fromhex(raw)).script_type()=='p2tr':
-                from descriptor_policy import parse_policy
-                if any(bool(parse_policy(r['desc'].split('#')[0])[0].taptree) for r in wallet['raw']['descriptors'] if r['desc'].startswith('tr(')):raise ValueError('Taproot script-path inputs need signing-size information before estimating fees.')
-            extra={}
-            if Script(bytes.fromhex(raw)).script_type()=='p2wsh':
-                from vendor.embit.descriptor import Descriptor
-                from multisig_psbt import witness_policy
-                d=Descriptor.from_string(str(row.get('desc','')))
-                if d.is_wildcard or d.script_pubkey().data.hex()!=raw or not d.witness_script():raise ValueError('Core must provide the concrete public descriptor for this input.')
-                ws=d.witness_script().data;p=witness_policy(ws)
-                if p['height']:
-                    if tip is None:
-                        tips=[client.rpc.call(r['node_id'],'getblockchaininfo',[]).get('blocks',0) for r in wallet['node_sources'] if r['node_id'] in {n['id'] for n in client.nodes()}]
-                        if not tips:raise ValueError('No connected node can verify the current vault height.')
-                        tip=max(tips)
-                    if tip<p['height']:locked+=value;continue
-                fields={b'\x05'.hex():ws.hex()}
-                for k in d.keys:
-                    if k.origin:fields[(b'\x06'+k.get_public_key().sec()).hex()]=(k.origin.fingerprint+b''.join(i.to_bytes(4,'little') for i in k.origin.derivation)).hex()
-                extra={'psbt_fields':fields,'height':p['height'] or 0}
-                weight=164+compact_size((1 if p['dummy'] else 0)+p['threshold']+1)+(1 if p['dummy'] else 0)+p['threshold']*74+compact_size(len(ws))+len(ws);witness=True
-            else:weight,witness=input_weight(raw)
-            utxos.append({'txid':txid,'vout':vout,'value':value,'weight':weight,'witness':witness,'script':raw,'raw_tx':tx.serialize().hex(),**extra})
+        utxos,locked=checked_coins(client,wallet,seen)
         result[uid]=utxos
         result.availability[uid]={'available_sats':str(sum(c['value'] for c in utxos)),'locked_sats':str(locked)}
     with _LOCK:

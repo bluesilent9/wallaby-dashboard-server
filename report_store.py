@@ -7,11 +7,15 @@ from pathlib import Path
 from storage import data_directory,storage_lock
 
 
-def signature(snapshot,fingerprint):
+def signature(snapshot,fingerprint,config=None):
     fields=('id','kind','source','name','owner_id','external','smsf','confirmed')
     ownership=sorted(({k:r.get(k) for k in fields} for r in snapshot.get('ownership',[])),key=lambda r:r['id'])
     inputs={uid:{'files':m.get('files'), 'settings':m.get('settings'), 'family_accounts':m.get('family_accounts')} for uid,m in snapshot.get('ownership_runs',{}).items()}
     payload=[fingerprint,sorted((u['id'],u['name']) for u in snapshot['users']),ownership,inputs,snapshot.get('bitaroo_addresses',{})]
+    if config is not None:
+        from bitaroo_api_sync import LedgerStore,content_fingerprint
+        ledger=content_fingerprint(LedgerStore(config).read()['accounts'])
+        if ledger:payload.append(ledger)
     return hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
 
 

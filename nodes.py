@@ -1,4 +1,5 @@
 """SSH-carried agent presence. Claimed MAC/hostname are identity hints, not credentials."""
+from version import BUILD as SERVER_BUILD, PACKAGE_VERSION
 from datetime import datetime,timezone
 from pathlib import Path
 import hashlib,json,re,secrets,threading,time,uuid
@@ -7,9 +8,12 @@ from urllib.parse import urlsplit
 import socket
 import traceback
 from diagnostic_log import DiagnosticLog
+from workflow_diagnostics import event
 from storage import storage_lock
 from agent_rpc import RPCBroker,capabilities,METHODS,MAX_RESULT_BYTES
 from decimal import Decimal
+from client_inventory import AGENT_PRESENCE, ClientInventory, InventoryError, timestamp
+from remote_client_logs import NODE_PATH as REMOTE_NODE_LOGS, MAX_BODY as REMOTE_LOG_LIMIT, POLICY as REMOTE_LOG_POLICY, RemoteLogError
 
 DEFAULT_AGENT_PORT=56443
 HEARTBEAT_SECONDS=15
@@ -31,10 +35,21 @@ class NodeRegistry:
         self.lock=threading.RLock();self.connections={};self.warnings={};self.sync_warning_cache=[];self.sync_warning_at=0;self.sync_warning_lock=threading.Lock();self.read_by={};self.diagnostic_log=DiagnosticLog(self.config.parent/'logs');self.rpc=RPCBroker(self)
         from node_health import Health
         from agent_hub import AgentHub
-        self.health=Health(self);self.hub=AgentHub(self)
+        self.health=Health(self);self.hub=AgentHub(self);self.clients=ClientInventory(self.config,clock)
         from vault_monitor import VaultMonitor
         self.vaults=VaultMonitor(self)
     def protocol_error(self,path,exc):
+        if path in ('/agent/v2/exchange','/agent/v1/relay','/agent/v1/register'):
+            name='agent_token_rejected' if isinstance(exc,PermissionError) else {
+                '/agent/v2/exchange':'agent_exchange_rejected',
+                '/agent/v1/relay':'agent_relay_rejected',
+                '/agent/v1/register':'agent_registration_rejected',
+            }[path]
+            reason=('connection_unavailable' if isinstance(exc,PermissionError) else
+                    'invalid_request' if isinstance(exc,(ValueError,TypeError,UnicodeError,RecursionError)) else
+                    'internal_failure')
+            event(self.diagnostic_log,name,reason=reason)
+            return
         frames=traceback.extract_tb(exc.__traceback__)[-2:];location=' → '.join(Path(f.filename).name+':'+str(f.lineno)+' '+f.name for f in frames)
         self.diagnostic_log.append('Agent protocol',path.split('?')[0][:80]+' · '+type(exc).__name__+': '+str(exc)[:400]+(' · '+location if location else ''))
     def log_text(self):
@@ -65,14 +80,15 @@ class NodeRegistry:
         temp.write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n',encoding='utf-8');temp.chmod(0o600);temp.replace(self.path)
     def reset(self):
         # Live connections never survive clearing/loading a profile.
-        with self.lock:self.rpc.reset();self.connections.clear();self.warnings.clear();self.read_by.clear();self.health.values.clear();self.hub.reset_live();self.vaults.reset()
+        with self.lock:self.rpc.reset();self.connections.clear();self.warnings.clear();self.read_by.clear();self.health.values.clear();self.hub.reset_live();self.vaults.reset();self.clients.reset()
     def _expire(self):
         now=self.clock()
         for token in list(self.connections):
             if now-self.connections[token]['seen']>=DISCONNECT_SECONDS:
                 c=self.connections[token];pending=sum(r['token']==token and r['state'] in ('queued','delivered','running') for r in self.rpc.rows.values())
                 self.diagnostic_log.append('Agent protocol','Connection expired · node='+c['hostname']+' · authenticated_traffic_age_s='+str(round(now-c['seen'],1))+' · pending_rpc='+str(pending))
-                self.rpc.disconnected(token);del self.connections[token]
+                event(self.diagnostic_log,'agent_connection_expired',node=c['node_id'])
+                self.rpc.disconnected(token);del self.connections[token];self.clients.forget_node(token,c['node_id'])
     def register(self,mac,hostname,rpc,agent_version):
         mac,hostname=identity(mac,hostname)
         from agent_protocol import require_current
@@ -81,6 +97,7 @@ class NodeRegistry:
             self._expire()
             if len(self.connections)>=MAX_CONNECTIONS:raise ValueError('Agent connection limit reached.')
             data=self._read();node=next((n for n in data['nodes'] if n['mac']==mac),None);stamp=utc()
+            reconnecting=node is not None
             if node is None:
                 if len(data['nodes'])>=10000:raise ValueError('Node registry is full.')
                 node={'id':uuid.uuid4().hex,'mac':mac,'hostname':hostname,'first_seen_utc':stamp,'last_seen_utc':stamp};data['nodes'].append(node)
@@ -89,12 +106,17 @@ class NodeRegistry:
             token=secrets.token_urlsafe(32);self.connections[token]={'node_id':node['id'],'mac':mac,'hostname':hostname,'seen':self.clock(),'rpc_methods':methods,'token':token,'agent_version':agent_version}
             self._conflicts()
             self.diagnostic_log.append('Agent protocol','Registration accepted · node '+node['id'][:12]+' · Agent '+agent_version+' · '+str(len(methods))+' read-only RPC methods.')
+            event(self.diagnostic_log,'agent_reconnected' if reconnecting else 'agent_registration',node=node['id'])
             return {'protocol':'wallaby-agent','version':1,'connection_token':token,'node_id':node['id'],'heartbeat_seconds':HEARTBEAT_SECONDS,'disconnect_after_seconds':DISCONNECT_SECONDS,'capabilities':['presence']+(['rpc'] if methods else []),'rpc_methods':methods,'commands':[]}
     def heartbeat(self,token,disconnect=False):
         with self.lock,storage_lock(self.config):
             self._expire();connection=self.connections.get(token)
             if not connection:raise PermissionError('Connection expired. Register again.')
-            if disconnect:self.rpc.disconnected(token);del self.connections[token]
+            if disconnect:
+                self.rpc.disconnected(token)
+                del self.connections[token]
+                self.clients.forget_node(token,connection['node_id'])
+                event(self.diagnostic_log,'agent_disconnected',node=connection['node_id'])
             else:
                 connection['seen']=self.clock();data=self._read()
                 for node in data['nodes']:
@@ -119,14 +141,20 @@ class NodeRegistry:
         self.rpc.reconcile()
         active_ids=set(active)
         for user in self.read_by:self.read_by[user].intersection_update(active_ids)
-    def ready_for_builders(self):
+    def ready_for_builders(self,*,refresh=True):
         """Presence alone is insufficient; require fresh, synced Core health."""
         with self.lock:
             self._expire()
             claims=[c for c in self.connections.values() if 'getblockchaininfo' in c.get('rpc_methods',[]) and self.rpc._unique(c)]
             ready=any(self.health.status(c).get('state')=='ready' for c in claims)
-            self.health.refresh(claims)
+            if refresh:self.health.refresh(claims)
             return ready
+    def client_status(self):
+        """Data-only connectivity/readiness; never schedule health or discovery."""
+        with self.lock:
+            ready=self.ready_for_builders(refresh=False)
+            connected=bool(self.connections)
+            return {'node_connected':connected,'node_ready_for_builders':connected and ready}
     def presence(self):
         with self.lock:
             self._expire();data=self._read();rows=[]
@@ -137,6 +165,27 @@ class NodeRegistry:
                     rpc_methods=claims[0].get('rpc_methods',[]) if unique else [],
                     blockchain=self.health.status(claims[0]) if unique else {}))
             return {'nodes':rows}
+    def client_inventory_nodes(self):
+        with self.lock:
+            self._expire()
+            now = self.clock()
+            rows = []
+            for token, connection in self.connections.items():
+                unique = self.rpc._unique(connection)
+                health = self.health.status(connection)
+                verified = (unique and 'getblockchaininfo' in connection['rpc_methods']
+                            and health.get('chain') == 'main'
+                            and health.get('state') in {'ready', 'downloading', 'synchronising'}
+                            and time.monotonic() - self.health.values.get(token, {}).get(
+                                'checked_at', float('-inf')) <= 60)
+                rows.append({'id': connection['node_id'], 'token': token, 'unique': unique,
+                             'hostname': connection['hostname'], 'mac': connection['mac'],
+                             'agent_version': connection['agent_version'],
+                             'last_seen': connection['seen'],
+                             'last_seen_utc': timestamp(now - connection['seen']),
+                             'rpc_verified': verified, 'ready': verified and health['state'] == 'ready'})
+            return rows
+
     def card_snapshot(self):
         state=self.presence()
         with self.lock:claims=[dict(c) for c in self.connections.values()]
@@ -176,15 +225,36 @@ def create_agent_server(registry,port=DEFAULT_AGENT_PORT,gate=None,ipv6=True,ipv
         def setup(self):super().setup();self.connection.settimeout(10)
         def log_message(self,*args):pass
         def reply(self,data,status=200):
-            body=json.dumps(data).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(body)
+            body=json.dumps(data).encode()
+            write_started=time.monotonic()
+            interrupted=False
+            reason=None
+            try:
+                self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(body)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(body)
+            except (BrokenPipeError,ConnectionResetError,TimeoutError) as exc:
+                self.close_connection=True
+                interrupted=True
+                reason={BrokenPipeError:'socket_broken_pipe',ConnectionResetError:'socket_reset',
+                        TimeoutError:'socket_timeout'}.get(type(exc),'socket_interrupted')
+            if getattr(self,'operation',None):
+                registry.diagnostic_log.request_timing('Agent HTTP',self.operation,status,
+                    self.request_started,write_started,interrupted,self.profile_gate_wait,reason)
         def safe(self):
             from launch_wallaby_wallet_server import loopback_authority
             return len(self.headers.get_all('Host',[]))==1 and loopback_authority(self.headers['Host']) and not self.headers.get_all('Origin')
         def do_GET(self):
             if not self.safe():return self.reply({'error':'SSH loopback agent endpoint required.'},403)
             if self.path!='/agent/v1/health':return self.reply({'error':'Not found'},404)
-            return self.reply({'protocol':'wallaby-agent','version':1,'capabilities':['presence','rpc','wallet_relay_v1'],'rpc_methods':sorted(METHODS)})
+            return self.reply({'protocol':'wallaby-agent','version':1,'capabilities':['presence','rpc','wallet_relay_v1','clients_inventory_v1'],'server_version':PACKAGE_VERSION,'server_build':SERVER_BUILD,'remote_client_logs_node_version':1,'remote_client_logs_policy':REMOTE_LOG_POLICY,'rpc_methods':sorted(METHODS)})
         def do_POST(self):
+            self.request_started=time.monotonic()
+            self.profile_gate_wait=0
+            endpoints={'/agent/v1/register':'register','/agent/v1/heartbeat':'heartbeat',
+                       '/agent/v1/disconnect':'disconnect','/agent/v1/poll':'poll',
+                       '/agent/v1/ack':'ack','/agent/v1/result':'result',
+                       '/agent/v1/relay':'relay','/agent/v2/exchange':'exchange',
+                       AGENT_PRESENCE:'client_presence', REMOTE_NODE_LOGS:'remote_logs'}
+            self.operation=endpoints.get(self.path)
             if not self.safe() or self.headers.get('X-Wallaby-Agent')!='1':
                 registry.protocol_error(self.path,ValueError('Request rejected: loopback Host, no browser Origin and X-Wallaby-Agent: 1 are required.'));return self.reply({'error':'An agent protocol request is required.'},403)
             if self.headers.get_content_type()!='application/json' or self.headers.get('Transfer-Encoding'):
@@ -193,7 +263,7 @@ def create_agent_server(registry,port=DEFAULT_AGENT_PORT,gate=None,ipv6=True,ipv
                 sizes=self.headers.get_all('Content-Length',[])
                 if len(sizes)!=1:raise ValueError('Provide one Content-Length.')
                 length=int(sizes[0])
-                limit=20*1024*1024 if self.path=='/agent/v2/exchange' else 70000 if self.path=='/agent/v1/relay' else MAX_RESULT_BYTES+4096 if self.path=='/agent/v1/result' else 4096
+                limit=20*1024*1024 if self.path=='/agent/v2/exchange' else 70000 if self.path=='/agent/v1/relay' else MAX_RESULT_BYTES+4096 if self.path=='/agent/v1/result' else REMOTE_LOG_LIMIT if self.path==REMOTE_NODE_LOGS else 4096
                 if not 0<length<=limit:raise ValueError('Agent request exceeds its size limit · boundary=dashboard_http · limit_bytes='+str(limit)+' · declared_bytes='+str(length)+'.')
                 raw=self.rfile.read(length)
                 if len(raw)!=length:raise ValueError('Incomplete agent request.')
@@ -205,15 +275,44 @@ def create_agent_server(registry,port=DEFAULT_AGENT_PORT,gate=None,ipv6=True,ipv
                     return data
                 data=json.loads(raw,object_pairs_hook=unique,parse_float=float if self.path=='/agent/v2/exchange' else Decimal,parse_constant=lambda _:(_ for _ in ()).throw(ValueError('Non-finite JSON number.')))
                 if not isinstance(data,dict):raise ValueError('Expected an object.')
+                gate_started=time.monotonic()
                 with gate.access() if gate else nullcontext():
+                    self.profile_gate_wait=time.monotonic()-gate_started
                     if self.path=='/agent/v1/register':
                         if set(data)!={'mac','hostname','rpc'}:raise ValueError('Expected mac, hostname and current RPC capabilities.')
                         return self.reply(registry.register(data['mac'],data['hostname'],data['rpc'],self.headers.get('X-Wallaby-Agent-Version')))
-                    if self.path not in ('/agent/v1/heartbeat','/agent/v1/disconnect','/agent/v1/poll','/agent/v1/ack','/agent/v1/result','/agent/v1/relay','/agent/v2/exchange'):return self.reply({'error':'Not found'},404)
+                    if not self.operation:return self.reply({'error':'Not found'},404)
                     auth=self.headers.get('Authorization','')
-                    if not auth.startswith('Bearer '):raise PermissionError('Connection token required.')
+                    if not auth.startswith('Bearer '):
+                        if self.path==AGENT_PRESENCE:
+                            raise InventoryError(403, 'An authenticated node connection is required.')
+                        raise PermissionError('Connection token required.')
                     token=auth[7:]
-                    if self.path=='/agent/v1/relay':return self.reply(registry.hub.relay.dispatch(registry.hub.relay.agent(token),data))
+                    if self.path==REMOTE_NODE_LOGS:
+                        if len(self.headers.get_all('Authorization',[]))!=1 or not hasattr(registry,'remote_logs'):
+                            raise RemoteLogError(403,'The node diagnostics connection is unavailable.')
+                        return self.reply(registry.remote_logs.request_node(token,data))
+                    if self.path==AGENT_PRESENCE:
+                        def authorize():
+                            with registry.lock:
+                                registry._expire()
+                                row = registry.connections.get(token)
+                                if not row or not registry.rpc._unique(row):
+                                    raise InventoryError(403, 'An authenticated unique node connection is required.')
+                                return row['node_id']
+                        return self.reply(registry.clients.dispatch('node',token,authorize,data))
+                    if self.path=='/agent/v1/relay':
+                        peer=registry.hub.relay.agent(token)
+                        try:
+                            result=registry.hub.relay.dispatch(peer,data)
+                        except (ValueError,PermissionError):
+                            if data.get('action')=='register':
+                                event(registry.diagnostic_log,'agent_relay_registration_rejected',reason='invalid_request',
+                                      started=self.request_started)
+                            raise
+                        if data.get('action')=='register':
+                            event(registry.diagnostic_log,'agent_relay_registered',started=self.request_started)
+                        return self.reply(result)
                     if self.path=='/agent/v2/exchange':return self.reply(registry.hub.exchange(token,data,self.headers.get('X-Wallaby-Agent-Version')))
                     if self.path=='/agent/v1/poll':
                         if set(data)-{'wait_seconds'}:raise ValueError('Unexpected poll fields.')
@@ -231,11 +330,17 @@ def create_agent_server(registry,port=DEFAULT_AGENT_PORT,gate=None,ipv6=True,ipv
                         if data:raise ValueError('Heartbeat/disconnect body must be {}.')
                         return self.reply(registry.heartbeat(token,self.path.endswith('/disconnect')))
                 return self.reply(registry.rpc.poll(token,data.get('wait_seconds',20)))
+            except (InventoryError, RemoteLogError) as exc:
+                self.reply({'error':str(exc)},exc.status)
             except PermissionError as exc:
                 registry.protocol_error(self.path,exc);self.reply({'error':str(exc)},401)
             except (ValueError,TypeError,RecursionError,UnicodeError) as exc:
+                if self.path in (AGENT_PRESENCE,REMOTE_NODE_LOGS):
+                    return self.reply({'error':'Invalid client presence or diagnostics request.'},400)
                 registry.protocol_error(self.path,exc);self.reply({'error':str(exc)},400)
             except Exception as exc:
+                if self.path in (AGENT_PRESENCE,REMOTE_NODE_LOGS):
+                    return self.reply({'error':'Client presence or diagnostics is unavailable.'},503)
                 registry.protocol_error(self.path,exc);self.reply({'error':'Wallet Server Agent request failed. See Administration → Logs.'},500)
     class Server(ThreadingHTTPServer):daemon_threads=True;allow_reuse_address=True
     class IPv6Server(Server):

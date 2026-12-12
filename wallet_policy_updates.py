@@ -164,7 +164,7 @@ def accept_cancel(hub,node,envelope):
     p=verified(hub,node,envelope);work=BuilderWorkspace(hub.config)
     if not isinstance(p,dict) or type(p.get('version')) is not int or p.get('version')!=1 or p.get('status') not in ('complete','retained_funded') or p.get('keys_retained') is not True or p.get('descriptors_retained') is not True:raise ValueError('Invalid policy cancellation result.')
     batch=work.read()['cancellations'].get(p.get('cancellation_id'),{});target=batch.get('targets',{}).get(node)
-    if batch.get('kind')!='wallet' or not target or target['proposal']['operations'] or not target.get('sent_utc') or p.get('request_hash')!=target['request_hash']:raise ValueError('Policy cancellation result does not match this Agent’s delivered request.')
+    if batch.get('kind') not in ('wallet','policy') or not target or target['proposal']['operations'] or not target.get('sent_utc') or p.get('request_hash')!=target['request_hash']:raise ValueError('Policy cancellation result does not match this Agent’s delivered request.')
     originals={digest(r['proposal']):r['proposal'] for r in hub.read()['requests'].values() if r.get('kind')=='wallet_policy_refresh' and r['node_id']==node}
     expected=target['proposal']['request_hashes']
     if not expected or any(key not in originals for key in expected) or p.get('policy_request_hashes')!=sorted(expected):raise ValueError('Policy cancellation does not cover the exact requested transitions.')
