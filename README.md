@@ -1,4 +1,23 @@
-# Build 57 changes
+<p align="center"><img src="assets/logo.svg" width="112" alt="Wallaby Wallet — Wallaby and Bitcoin"></p>
+<h1 align="center">Wallaby Wallet Server</h1>
+<p align="center">Your Bitcoin. Managed together.</p>
+
+**V1 Build 61 · Development. No Stable release is available yet.**
+
+[Download the .deb](dist/wallaby-wallet-server_1.0.0~dev61_all.deb) · [Source archive](dist/Wallaby_Wallet_Server_V1_Build61_Source.zip) · [SHA-256 checksums](dist/SHA256SUMS-Server61.txt)
+
+[Explore Wallaby Wallet](https://bluesilent9.github.io/wallaby-suite/wallet/) · [Wallaby Suite](https://bluesilent9.github.io/wallaby-suite/) · [User guide](docs/USER_GUIDE.md)
+
+Pair with [Wallet Desktop V1 Build 49](https://github.com/bluesilent9/wallaby-agent/tree/Development). Upgrade the Server first.
+
+## Build 61 changes
+
+- Replaces statement-age notices with Bitaroo key, connection, history continuity and financial-year verification notices.
+- Imports new Bitaroo activity after establishing a verified overlap. Completed-year PDF checks are tracked separately.
+
+## Previous release notes
+
+### Build 57 changes
 
 - Desktop 44 uses the configured Server SSH transport to read public
   Mempool information without a Wallet user sign-in.
@@ -9,7 +28,7 @@
   statement evidence; do not substitute an incomplete history for the
   existing ledger.
 
-# Build 56 changes
+### Build 56 changes
 
 - Enrolled Desktop installations can use public Mempool data and redacted service diagnostics while signed out.
 - Authenticated Desktop log collection reports individual peer outages and expired requests.
@@ -24,15 +43,6 @@
 - The account-presence endpoint reports authenticated sign-ins independently of the device heartbeat.
 - Editing or deleting a profile is blocked while that account has a signed-in Desktop or mobile session. The server checks and commits the change under the authentication registry lock. Desktop Build 41 shows these controls in the user chooser, and keeps current-account password changes separate.
 - No change to Wallet Server transaction signing or existing vault formats.
-
-<p align="center"><img src="assets/logo.svg" width="112" alt="Wallaby Wallet"></p>
-<p align="center"><img src="assets/logo.svg" width="112" alt="Wallaby Wallet — Wallaby and Bitcoin"></p>
-<h1 align="center">Wallaby Wallet Server</h1>
-<p align="center">Your Bitcoin. Managed together.</p>
-
-**V1 Build 57 · Development. No Stable release is available yet.**
-
-[Explore Wallaby Wallet](https://bluesilent9.github.io/wallaby-suite/wallet/) · [Wallaby Suite](https://bluesilent9.github.io/wallaby-suite/) · [Development installer](dist/wallaby-wallet-server_1.0.0~dev57_all.deb) · [Checksums](dist/SHA256SUMS.txt) · [User guide](docs/USER_GUIDE.md)
 
 Wallaby Wallet Server is the Bitcoin-focused successor to Wallaby Dashboard. It coordinates family wallet management, single-signature and multisignature wallets, height-locked vaults, transaction building, optical archive requests, balances, a node-backed Mempool explorer, salary planning and Australian CGT working papers. The interface is branded **Wallaby Wallet**.
 
@@ -255,7 +265,7 @@ This release implements the **server stage only**. The Android application and A
 
 ## Installation and upgrades
 
-Ubuntu/Kubuntu 26.04 LTS: download the Development DEB, verify its checksum, then install with `sudo apt install ./wallaby-wallet-server_1.0.0~dev33_all.deb`.
+Ubuntu/Kubuntu 26.04 LTS: download the Development DEB, verify its checksum, then install with `sudo apt install ./wallaby-wallet-server_1.0.0~dev61_all.deb`.
 
 The new package replaces `wallaby-dashboard`. Its migration stops the previous system service, moves existing application data and cache to `/var/lib/wallaby-wallet-server` and `/var/cache/wallaby-wallet-server`, preserves the data byte-for-byte, and starts `wallaby-wallet-server.service`. Existing legacy data paths remain compatibility links. Conflicting nonempty old/new profiles are never silently merged. Stop manually launched copies before upgrading. No live installation is performed by the build process.
 
