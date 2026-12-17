@@ -6,7 +6,7 @@ Wallaby Dashboard is the headless Bitcoin Server for Wallaby Wallet Desktop. It 
 
 [Wallaby Suite Wallet page](https://bluesilent9.github.io/wallaby-suite/wallet/) · [Wallaby Wallet Desktop](https://github.com/bluesilent9/wallaby-wallet-desktop/tree/Development)
 
-See [installation and migration](docs/CLEAN_INSTALL.md). Install the `wallaby-dashboard-server_1.0.0_all.deb` from this branch with APT. Its Debian package ID remains `wallaby-wallet-server`, so an upgrade keeps its service, profiles, credentials, backups and protocol and can supersede earlier 1.0.0 Development packages. Use Wallaby Wallet Desktop V1 Build 52 or later for the Stable version badge. Build 51 and earlier continue to use the existing protocol and may omit that badge.
+See [installation and migration](docs/CLEAN_INSTALL.md). The V1 Stable DEB is `wallaby-dashboard-server_1.0.0-1_all.deb`. Its new package ID is `wallaby-dashboard-server`. APT replaces the old package and the installer migrates its saved data; do not uninstall the old package first. Use Wallaby Wallet Desktop V1 Build 52 or later for the Stable version badge.
 
 This release includes completed-financial-year Bitaroo ZIP verification, review of individual statement discrepancies and optional passphrase-protected API keys in profile backups. Desktop 52 also includes the revised Authorise view.
 

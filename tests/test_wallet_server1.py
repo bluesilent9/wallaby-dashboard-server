@@ -101,15 +101,45 @@ class Migration(unittest.TestCase):
     old=root/parent/'wallaby-dashboard';old.mkdir(parents=True);(old/'pending.json').write_bytes(b'{"exact":"saved signatures, vault and rename history"}')
    moved=migrate(root);self.assertEqual(len(moved),2)
    for parent in ('var/lib','var/cache'):
-    old=root/parent/'wallaby-dashboard';new=root/parent/'wallaby-wallet-server';self.assertTrue(old.is_symlink());self.assertEqual((old/'pending.json').read_bytes(),(new/'pending.json').read_bytes())
+    old=root/parent/'wallaby-dashboard';new=root/parent/'wallaby-dashboard-server';self.assertTrue(old.is_symlink());self.assertEqual((old/'pending.json').read_bytes(),(new/'pending.json').read_bytes())
    self.assertEqual(migrate(root),[])
+ def test_current_wallet_server_upgrade_preserves_profile_ownership_and_paths(self):
+  with tempfile.TemporaryDirectory() as folder:
+   root=Path(folder)
+   for parent in ('var/lib','var/cache'):
+    base=root/parent;old=base/'wallaby-wallet-server';old.mkdir(parents=True,mode=0o700)
+    (base/'wallaby-dashboard').symlink_to(old.name,target_is_directory=True)
+    record=old/'config.cfg';record.write_bytes(b'private test fixture');record.chmod(0o600)
+    (old/'absolute-link').symlink_to(record)
+   self.assertEqual(len(migrate(root)),2)
+   for parent in ('var/lib','var/cache'):
+    base=root/parent;new=base/'wallaby-dashboard-server'
+    self.assertEqual((new/'config.cfg').stat().st_mode & 0o777,0o600)
+    self.assertEqual((new/'absolute-link').read_bytes(),b'private test fixture')
+    self.assertEqual((base/'wallaby-dashboard').resolve(),new)
+    self.assertEqual((base/'wallaby-wallet-server').resolve(),new)
+   self.assertEqual(migrate(root),[])
+ def test_fresh_install_needs_no_move(self):
+  with tempfile.TemporaryDirectory() as folder:
+   self.assertEqual(migrate(Path(folder)),[])
+ def test_destination_link_and_dual_profiles_leave_data_untouched(self):
+  with tempfile.TemporaryDirectory() as folder:
+   root=Path(folder);base=root/'var/lib';old=base/'wallaby-wallet-server'
+   old.mkdir(parents=True);(old/'record').write_text('original')
+   dest=base/'wallaby-dashboard-server';dest.symlink_to(old.name)
+   with self.assertRaises(ValueError):migrate(root)
+   self.assertEqual((old/'record').read_text(),'original')
+   dest.unlink();dest.mkdir();(dest/'record').write_text('second')
+   with self.assertRaises(ValueError):migrate(root)
+   self.assertEqual((dest/'record').read_text(),'second')
+   self.assertEqual((old/'record').read_text(),'original')
  def test_conflicting_profiles_never_merge_or_partly_move(self):
   with tempfile.TemporaryDirectory() as folder:
    root=Path(folder)
    for path in ('var/lib/wallaby-dashboard','var/cache/wallaby-dashboard','var/cache/wallaby-wallet-server'):
     p=root/path;p.mkdir(parents=True);(p/'record').write_text(path)
    with self.assertRaises(ValueError):migrate(root)
-   self.assertFalse((root/'var/lib/wallaby-dashboard').is_symlink());self.assertFalse((root/'var/lib/wallaby-wallet-server').exists())
+   self.assertFalse((root/'var/lib/wallaby-dashboard').is_symlink());self.assertFalse((root/'var/lib/wallaby-dashboard-server').exists())
  def test_failed_second_move_rolls_first_back(self):
   with tempfile.TemporaryDirectory() as folder:
    root=Path(folder)
@@ -120,6 +150,6 @@ class Migration(unittest.TestCase):
     return original(path,target)
    with patch.object(Path,'rename',fail):
     with self.assertRaises(OSError):migrate(root)
-   self.assertTrue((root/'var/lib/wallaby-dashboard').is_dir());self.assertFalse((root/'var/lib/wallaby-wallet-server').exists())
+   self.assertTrue((root/'var/lib/wallaby-dashboard').is_dir());self.assertFalse((root/'var/lib/wallaby-dashboard-server').exists())
 
 if __name__=='__main__':unittest.main()

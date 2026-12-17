@@ -2,17 +2,19 @@
 set -eu
 case "$1" in
  configure)
+    # Preserve the service UID and existing SSH permissions.
     getent group wallaby-wallet-server >/dev/null || addgroup --system wallaby-wallet-server
-    getent passwd wallaby-wallet-server >/dev/null || adduser --system --ingroup wallaby-wallet-server --home /var/lib/wallaby-wallet-server --no-create-home --shell /usr/sbin/nologin wallaby-wallet-server
-    /usr/bin/python3 /usr/lib/wallaby-wallet-server/install_migration.py
-    install -d -m 0700 -o wallaby-wallet-server -g wallaby-wallet-server /var/lib/wallaby-wallet-server /var/cache/wallaby-wallet-server
-    chown -hR wallaby-wallet-server:wallaby-wallet-server /var/lib/wallaby-wallet-server /var/cache/wallaby-wallet-server
+    getent passwd wallaby-wallet-server >/dev/null || adduser --system --ingroup wallaby-wallet-server --home /var/lib/wallaby-dashboard-server --no-create-home --shell /usr/sbin/nologin wallaby-wallet-server
+    /usr/bin/python3 /usr/lib/wallaby-dashboard-server/install_migration.py
+    install -d -m 0700 -o wallaby-wallet-server -g wallaby-wallet-server /var/lib/wallaby-dashboard-server /var/cache/wallaby-dashboard-server
+    chown -hR wallaby-wallet-server:wallaby-wallet-server /var/lib/wallaby-dashboard-server /var/cache/wallaby-dashboard-server
     if [ -d /run/systemd/system ]; then
+        systemctl disable wallaby-wallet-server.service wallaby-dashboard.service 2>/dev/null || true
         systemctl daemon-reload
-        systemctl enable --now wallaby-wallet-server.service
-        if [ -n "${2:-}" ]; then systemctl restart wallaby-wallet-server.service; fi
+        systemctl enable --now wallaby-dashboard-server.service
+        if [ -n "${2:-}" ]; then systemctl restart wallaby-dashboard-server.service; fi
     else
-        systemctl enable wallaby-wallet-server.service
+        systemctl enable wallaby-dashboard-server.service
     fi
  ;;
 esac

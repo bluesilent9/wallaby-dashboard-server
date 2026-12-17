@@ -1,1 +1,1 @@
-90b598d9cc63ff7423a39e1e626d0190dd37f9f3cf445f7116e337684c6515fb  wallaby-dashboard-server_1.0.0_all.deb
+d141b234028d03994b1622471bdd71ed1eac97f2a6532c20d48442df9e418917  wallaby-dashboard-server_1.0.0-1_all.deb

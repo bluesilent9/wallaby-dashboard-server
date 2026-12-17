@@ -32,7 +32,7 @@ class Loading(unittest.TestCase):
     for row in queued[:2]:self.assertEqual(rpc.poll(token,0)['commands'][0]['id'],row['id']);rpc.ack(token,row['id'])
     self.assertEqual(rpc.poll(token,0)['commands'],[]);rpc.result(token,queued[0]['id'],result={});self.assertEqual(rpc.poll(token,0)['commands'][0]['id'],queued[2]['id'])
  def test_packaging_starts_new_service_and_migrates_legacy_identity(self):
-    post=(ROOT/'packaging/postinst').read_text();unit=(ROOT/'packaging/wallaby-wallet-server.service').read_text();self.assertIn('systemctl enable --now wallaby-wallet-server.service',post);self.assertIn('WantedBy=multi-user.target',unit);self.assertIn('--config /var/lib/wallaby-wallet-server/config.cfg',unit);self.assertIn('systemctl stop wallaby-dashboard.service',(ROOT/'packaging/preinst').read_text());self.assertIn('install_migration.py',post)
+    post=(ROOT/'packaging/postinst').read_text();unit=(ROOT/'packaging/wallaby-dashboard-server.service').read_text();self.assertIn('systemctl enable --now wallaby-dashboard-server.service',post);self.assertIn('WantedBy=multi-user.target',unit);self.assertIn('--config /var/lib/wallaby-dashboard-server/config.cfg',unit);self.assertIn('systemctl stop wallaby-dashboard.service',(ROOT/'packaging/preinst').read_text());self.assertIn('install_migration.py',post)
  def test_real_agent_loads_all_twelve_wallets_using_exact_core_routes(self):
     source=os.environ.get('WALLABY_AGENT_SOURCE')
     if not source:self.skipTest('Set WALLABY_AGENT_SOURCE to the matching Agent src directory for this integration test.')
