@@ -1,2 +1,0 @@
-f73d4eb93229b8999bf59ee427df3109051a876589a950aa95350128323b9487  wallaby-wallet-server_1.0.0~dev61_all.deb
-fb885a82b30fd107928ae51967a9bc71ba5b09c9af3b74468192cb3dc1eb8f88  Wallaby_Wallet_Server_V1_Build61_Source.zip

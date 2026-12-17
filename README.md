@@ -1,23 +1,25 @@
-<p align="center"><img src="assets/logo.svg" width="112" alt="Wallaby Wallet — Wallaby and Bitcoin"></p>
-<h1 align="center">Wallaby Wallet Server</h1>
-<p align="center">Your Bitcoin. Managed together.</p>
+# Wallaby Dashboard Server
 
-**V1 Build 61 · Development. No Stable release is available yet.**
+**Version 1 · Stable · Ubuntu or Kubuntu 26.04**
 
-[Download the .deb](dist/wallaby-wallet-server_1.0.0~dev61_all.deb) · [Source archive](dist/Wallaby_Wallet_Server_V1_Build61_Source.zip) · [SHA-256 checksums](dist/SHA256SUMS-Server61.txt)
+Wallaby Dashboard is the headless Bitcoin Server for Wallaby Wallet Desktop. It manages wallets, vaults, transaction coordination and Australian CGT working papers. The Desktop handles the user interface, and signing retains independent local review.
 
-[Explore Wallaby Wallet](https://bluesilent9.github.io/wallaby-suite/wallet/) · [Wallaby Suite](https://bluesilent9.github.io/wallaby-suite/) · [User guide](docs/USER_GUIDE.md)
+[Wallaby Suite Wallet page](https://bluesilent9.github.io/wallaby-suite/wallet/) · [Wallaby Wallet Desktop](https://github.com/bluesilent9/wallaby-agent/tree/Development)
 
-Pair with [Wallet Desktop V1 Build 49](https://github.com/bluesilent9/wallaby-agent/tree/Development). Upgrade the Server first.
+Install the `wallaby-dashboard-server_1.0.0_all.deb` from this branch with APT. Its Debian package ID remains `wallaby-wallet-server`, so an upgrade keeps its service, profiles, credentials, backups and protocol and can supersede earlier 1.0.0 Development packages. Use Wallaby Wallet Desktop V1 Build 52 or later for the Stable version badge. Build 51 and earlier continue to use the existing protocol and may omit that badge.
 
-## Build 61 changes
+This release includes completed-financial-year Bitaroo ZIP verification, review of individual statement discrepancies and optional passphrase-protected API keys in profile backups. Desktop 52 also includes the revised Authorise view.
 
-- Replaces statement-age notices with Bitaroo key, connection, history continuity and financial-year verification notices.
-- Imports new Bitaroo activity after establishing a verified overlap. Completed-year PDF checks are tracked separately.
+<details>
+<summary>Earlier Wallet Server development notes</summary>
 
-## Previous release notes
+# Build 59 changes
 
-### Build 57 changes
+- Bitaroo evaluates recent order-book continuity using an authenticated record overlap.
+- Separate status details explain discrepancies, limited coverage and balance checks.
+- The annual Record Verification Check compares AUD and BTC PDFs with the saved records without replacing them.
+
+# Build 57 changes
 
 - Desktop 44 uses the configured Server SSH transport to read public
   Mempool information without a Wallet user sign-in.
@@ -28,7 +30,7 @@ Pair with [Wallet Desktop V1 Build 49](https://github.com/bluesilent9/wallaby-ag
   statement evidence; do not substitute an incomplete history for the
   existing ledger.
 
-### Build 56 changes
+# Build 56 changes
 
 - Enrolled Desktop installations can use public Mempool data and redacted service diagnostics while signed out.
 - Authenticated Desktop log collection reports individual peer outages and expired requests.
@@ -43,6 +45,15 @@ Pair with [Wallet Desktop V1 Build 49](https://github.com/bluesilent9/wallaby-ag
 - The account-presence endpoint reports authenticated sign-ins independently of the device heartbeat.
 - Editing or deleting a profile is blocked while that account has a signed-in Desktop or mobile session. The server checks and commits the change under the authentication registry lock. Desktop Build 41 shows these controls in the user chooser, and keeps current-account password changes separate.
 - No change to Wallet Server transaction signing or existing vault formats.
+
+<p align="center"><img src="assets/logo.svg" width="112" alt="Wallaby Wallet"></p>
+<p align="center"><img src="assets/logo.svg" width="112" alt="Wallaby Wallet — Wallaby and Bitcoin"></p>
+<h1 align="center">Wallaby Wallet Server</h1>
+<p align="center">Your Bitcoin. Managed together.</p>
+
+**V1 Build 57 · Development. No Stable release is available yet.**
+
+[Explore Wallaby Wallet](https://bluesilent9.github.io/wallaby-suite/wallet/) · [Wallaby Suite](https://bluesilent9.github.io/wallaby-suite/) · [Development installer](dist/wallaby-wallet-server_1.0.0~dev57_all.deb) · [Checksums](dist/SHA256SUMS.txt) · [User guide](docs/USER_GUIDE.md)
 
 Wallaby Wallet Server is the Bitcoin-focused successor to Wallaby Dashboard. It coordinates family wallet management, single-signature and multisignature wallets, height-locked vaults, transaction building, optical archive requests, balances, a node-backed Mempool explorer, salary planning and Australian CGT working papers. The interface is branded **Wallaby Wallet**.
 
@@ -265,7 +276,7 @@ This release implements the **server stage only**. The Android application and A
 
 ## Installation and upgrades
 
-Ubuntu/Kubuntu 26.04 LTS: download the Development DEB, verify its checksum, then install with `sudo apt install ./wallaby-wallet-server_1.0.0~dev61_all.deb`.
+Ubuntu/Kubuntu 26.04 LTS: download the Development DEB, verify its checksum, then install with `sudo apt install ./wallaby-wallet-server_1.0.0~dev33_all.deb`.
 
 The new package replaces `wallaby-dashboard`. Its migration stops the previous system service, moves existing application data and cache to `/var/lib/wallaby-wallet-server` and `/var/cache/wallaby-wallet-server`, preserves the data byte-for-byte, and starts `wallaby-wallet-server.service`. Existing legacy data paths remain compatibility links. Conflicting nonempty old/new profiles are never silently merged. Stop manually launched copies before upgrading. No live installation is performed by the build process.
 
@@ -294,3 +305,5 @@ Build 14 adds an administrator SSH forwarding audit and selected-key repair tool
 
 
 Build 15 fixes first-time unpaired wallet discovery: a successfully scanned loaded source remains visible even when that Agent has unrelated unloaded folders. Freshness and connection checks apply to partial inventories; destination absence still requires its complete inventory. New Agents also share their signed permission-handshake identity with the relay identity store, without running Wallet Builder or replacing an existing Builder identity/challenge. Discovery and deny controls work before direct pairing; transfers still require pairing and local permission. No Agent update or profile reset is required.
+
+</details>

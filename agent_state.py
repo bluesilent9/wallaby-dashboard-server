@@ -53,7 +53,7 @@ def validate(state,users,config=None):
             if row.get('lifecycle_restore'):
                 from wallet_preview import validate_restoration
                 validate_restoration(p.get('restoration'),row['public_wallet'])
-            elif 'restoration' in p:raise ValueError('A restoration proposal requires a saved Wallet Server lifecycle request.')
+            elif 'restoration' in p:raise ValueError('A restoration proposal requires a saved Wallaby Dashboard lifecycle request.')
         if row.get('kind')=='wallet_policy_refresh':
             p=row['proposal']
             if p.get('version')==2:

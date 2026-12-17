@@ -1,5 +1,5 @@
 [Unit]
-Description=Wallaby Wallet Server
+Description=Wallaby Dashboard Server
 Wants=network-online.target
 After=network-online.target
 

@@ -1,4 +1,4 @@
-"""Wallet Server desired lifecycle is separate from independently approved Core work."""
+"""Wallaby Dashboard desired lifecycle is separate from independently approved Core work."""
 import copy,json,secrets
 from pathlib import Path
 from storage import data_directory
@@ -98,7 +98,7 @@ def request_restore(hub,user,key,confirmed,node_id=None):
     if confirmed is not True:raise ValueError('Confirm restoration first.')
     with hub.edit() as state:
         r=state['requests'].get(key)
-        if not r or r.get('user_id')!=user or not r.get('retirement_wallet') or roots(state).get(r['wallet_id'],(None,))[0]!=key:raise ValueError('No Wallet Server extinction matches this wallet.')
+        if not r or r.get('user_id')!=user or not r.get('retirement_wallet') or roots(state).get(r['wallet_id'],(None,))[0]!=key:raise ValueError('No Wallaby Dashboard extinction matches this wallet.')
         if r.get('restoration'):return {'restoring':True,'request_hash':key}
         if node_id is not None:
             from wallet_retirement import restore_status
@@ -110,7 +110,7 @@ def request_restore(hub,user,key,confirmed,node_id=None):
         for row in state['requests'].values():
             if row.get('kind')!='wallet_retire' or row.get('root_hash')!=key or row['state']!='pending':continue
             row['cancel_requested']=True
-            if not row.get('delivered'):row.update(state='cancelled',cancelled_before_delivery=True,message='Extinction withdrawn before delivery; Wallet Server restoration requested.')
+            if not row.get('delivered'):row.update(state='cancelled',cancelled_before_delivery=True,message='Extinction withdrawn before delivery; Wallaby Dashboard restoration requested.')
     # Data classification is already committed even with no connected Agents.
     import threading
     threading.Thread(target=advance_restore,args=(hub,),kwargs={'only':key,'verify':True},daemon=True).start()
@@ -161,7 +161,7 @@ def advance_restore(hub,*,only=None,verify=False):
                     p.update(state='retained',message='Original active copy is still loaded.');continue
                 if p['private'] is None:
                     p.update(state='waiting',message='Original key-storage assignment is unknown. No private keys will be copied to an unverified role.');continue
-                p.update(state='waiting',message='Connect the trusted Agents, then select and approve restoration receiving locally. Wallet Server does not select a source or scope wallet transfers.')
+                p.update(state='waiting',message='Connect the trusted Agents, then select and approve restoration receiving locally. Wallaby Dashboard does not select a source or scope wallet transfers.')
             restoration['accounts']=list(plans.values());restoration['state']='complete' if restoration.get('active_seen_utc') and plans and all(p['state'] in ('retained','complete') for p in plans.values()) else 'pending'
 
 
@@ -170,7 +170,7 @@ def restoration_status(hub,user):
     for key,r in roots(hub.read()).values():
         restoration=r.get('restoration')
         if not restoration:continue
-        result.append({'request_hash':key,'wallet_id':r['wallet_id'],'name':r['proposal']['archive_label'],'state':restoration['state'],'created_utc':restoration['created_utc'],'warning':None if restoration.get('active_seen_utc') else 'No Agent with an active private-key version of this wallet has been detected since Wallet Server restoration. Public Extinct history cannot recreate private keys.','targets':[dict({k:v for k,v in p.items() if k!='public_wallet'},hostname=names.get(p['node_id'],p['node_id'])) for p in restoration['accounts']]})
+        result.append({'request_hash':key,'wallet_id':r['wallet_id'],'name':r['proposal']['archive_label'],'state':restoration['state'],'created_utc':restoration['created_utc'],'warning':None if restoration.get('active_seen_utc') else 'No Agent with an active private-key version of this wallet has been detected since Wallaby Dashboard restoration. Public Extinct history cannot recreate private keys.','targets':[dict({k:v for k,v in p.items() if k!='public_wallet'},hostname=names.get(p['node_id'],p['node_id'])) for p in restoration['accounts']]})
     return result
 
 
@@ -182,7 +182,7 @@ def notices(hub):
         if not restored:continue
         base={'kind':'wallet_restoration','target':'balances','created_utc':restored['created_utc'],'wallet_id':r['wallet_id']}
         if not restored.get('active_seen_utc'):
-            result.append(dict(base,id='restore-missing-'+key,severity='red',dismissible=False,text=r['proposal']['archive_label']+': no Agent with an active private-key version of this wallet has been detected since Wallet Server restoration.'))
+            result.append(dict(base,id='restore-missing-'+key,severity='red',dismissible=False,text=r['proposal']['archive_label']+': no Agent with an active private-key version of this wallet has been detected since Wallaby Dashboard restoration.'))
             continue
         for node,seen in restored.get('stale_nodes',{}).items():
             result.append(dict(base,id='restore-stale-'+key+'-'+node,severity='yellow',dismissible=True,created_utc=seen['detected_utc'],text=seen['hostname']+' has been detected with the extinct version of '+r['proposal']['archive_label']+'. An active version has been detected on another Agent; restore this Agent through locally approved direct SSH sync.'))
@@ -195,7 +195,7 @@ def validate_saved(state,key,row):
     if 'dashboard_extinct' in row and type(row['dashboard_extinct']) is not bool:raise ValueError('Invalid desired extinction status.')
     if row.get('dashboard_wallet'):
         w=row['dashboard_wallet'];checked=clean_wallet(w['raw'])
-        if checked['id']!=w['id'] or json.loads(row['wallet_id'])[1]!=w['id'] or not equivalent(w['raw'],row['retirement_wallet']):raise ValueError('Invalid retained Wallet Server wallet identity.')
+        if checked['id']!=w['id'] or json.loads(row['wallet_id'])[1]!=w['id'] or not equivalent(w['raw'],row['retirement_wallet']):raise ValueError('Invalid retained Wallaby Dashboard wallet identity.')
     if row.get('superseded_lifecycle'):
         successor=state['requests'].get(row['superseded_lifecycle'],{})
         if not row.get('restoration') or successor.get('kind')!='wallet_retire' or successor.get('wallet_id')!=row['wallet_id'] or not successor.get('dashboard_extinct'):raise ValueError('Invalid successor wallet lifecycle.')

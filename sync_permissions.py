@@ -1,4 +1,4 @@
-"""Observe Agent-owned receive permissions. No Wallet Server denial list or restore authority."""
+"""Observe Agent-owned receive permissions. No Wallaby Dashboard denial list or restore authority."""
 import copy,re,secrets,time,threading,json
 from functools import lru_cache
 from agent_hub import digest
@@ -51,7 +51,7 @@ class Permissions:
             if not row.get('identity'):return [{'kind':'wallet_setup_identity','version':1,'challenge':row['identity_challenge']}]
             if row['challenge'] is None and time.monotonic()-row['checked']<10:return []
             if row['challenge'] is None:row['challenge']=secrets.token_hex(32)
-            # Current Agent state is authoritative. Never restore an old Wallet Server
+            # Current Agent state is authoritative. Never restore an old Wallaby Dashboard
             # snapshot over a locally enabled or deleted Agent preference.
             return [{'kind':'wallet_sync_preferences','version':1,'challenge':row['challenge'],'previous':None}]
     def identity_reply(self,node,envelope):

@@ -20,7 +20,7 @@ def multipart(content_type,body):
     if not files:raise ValueError('No Bitaroo PDFs were provided.')
     return files
 
-def retain(core,files,existing,target,zone,now=None):
+def retain(core,files,existing,target,zone,now=None,*,allow_partial=False):
     """An incomplete current pair never replaces saved inputs, even when a stale mate exists."""
     local=(now or datetime.now(timezone.utc)).astimezone(ZoneInfo(zone));fy=local.year-(local.month<7)
     target=Path(target);target.parent.mkdir(parents=True,exist_ok=True)
@@ -38,7 +38,7 @@ def retain(core,files,existing,target,zone,now=None):
             try:side,year,start,end=core.inspect_bitaroo_statement(path)
             except Exception:raise ValueError('A Bitaroo PDF is unreadable or has an invalid statement header. This upload was discarded; saved files are unchanged.') from None
             if side not in ('AUD','BTC') or year>fy:raise ValueError('Invalid or future financial-year Bitaroo statement.')
-            if year<fy and end!=date(year+1,6,30):raise ValueError('Historical statements must cover a complete financial year.')
+            if not allow_partial and year<fy and end!=date(year+1,6,30):raise ValueError('Historical statements must cover a complete financial year.')
             return year,start,end,side
         if existing and Path(existing).exists():
             for path in sorted(Path(existing).rglob('*')):

@@ -1,4 +1,4 @@
-"""Wallet Server-owned public archive tasks; local approval and physical evidence stay on Agent."""
+"""Wallaby Dashboard-owned public archive tasks; local approval and physical evidence stay on Agent."""
 import copy,json,os,secrets,re
 from storage import storage_lock,data_directory
 from agent_hub import digest,canonical,equivalent
@@ -65,7 +65,7 @@ class ArchiveQueue:
         return sorted(result,key=lambda r:(r['hostname'].casefold(),r['node_id']))
     def create(self,user,resource,choices):
         options={r['id']:r for r in self.options(resource)}
-        if not isinstance(choices,list) or not choices or len(choices)!=len(set(choices)) or any(i not in options for i in choices):raise ValueError('Select a connected persistent private-key wallet. Watch-only, extinct and disc-loaded accounts cannot be archived from Wallet Server.')
+        if not isinstance(choices,list) or not choices or len(choices)!=len(set(choices)) or any(i not in options for i in choices):raise ValueError('Select a connected persistent private-key wallet. Watch-only, extinct and disc-loaded accounts cannot be archived from Wallaby Dashboard.')
         selected=[options[i] for i in choices]
         from wallet_renames import RenameQueue
         if any(o['state']=='active' and any(equivalent(o['raw'],r['public_wallet']) or signing_account({'raw':r['public_wallet'],'private_keys_enabled':True},{'raw':o['raw']}) for r in selected) for o in RenameQueue(self.hub).read()['operations'].values()):raise ValueError('Finish the wallet rename before creating additional archives.')
@@ -108,7 +108,7 @@ class ArchiveQueue:
                 r.update(cancel_requested=True,cancellation_id=key)
                 if r['state']=='active':r.update(state='withdrawn',status='Archive cancellation requested; any started burn must finish verification.')
                 s['revision']+=1;self.write(s)
-            elif r['state']=='active':r.update(state='withdrawn',status='Withdrawn by Wallet Server; this does not claim that a disc was destroyed.');s['revision']+=1;self.write(s)
+            elif r['state']=='active':r.update(state='withdrawn',status='Withdrawn by Wallaby Dashboard; this does not claim that a disc was destroyed.');s['revision']+=1;self.write(s)
         return self.snapshot()
     def route_options(self,row):
         task=row['request'];archive=task.get('archive_id') or (task.get('completed_receipt') or {}).get('message',{}).get('archive_id')

@@ -109,7 +109,7 @@ class RemoteLogsHTTP(Fixture):
         from version import BUILD, PACKAGE_VERSION
         self.assertEqual(response['server_version'],PACKAGE_VERSION)
         self.assertEqual(response['server_build'],BUILD)
-        self.assertEqual(set(response),{'server_version','server_build','token','trusted_device_guest_version','pinned_tunnel_mempool_version'})
+        self.assertEqual(set(response),{'server_version','server_build','token','trusted_device_guest_version'})
         self.assertEqual(self.call(response['token'],PATH,{'action':'targets'})[0],403)
         token,_=self.node()
         device=self.register(token,self.key,agent=True)

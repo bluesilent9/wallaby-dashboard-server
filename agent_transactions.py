@@ -43,7 +43,7 @@ def eligible(hub,wallet_id,capability='partial_signing',*,display=False):
 
 def output_bindings(hub,node,row):
     # Known local destinations get their independently approved vault proof.
-    # Other signers review an external address, never a Wallet Server ownership claim.
+    # Other signers review an external address, never a Wallaby Dashboard ownership claim.
     from node_wallets import NodeWalletLoader
     available={NodeWalletLoader.descriptor_key(r['desc']) for w in __import__('disc_signers').inventory(hub,node).get('wallets',[]) for r in w['raw']['descriptors']}
     return [p for p in row.get('output_policies',[]) if NodeWalletLoader.descriptor_key(p['descriptor']) in available]
@@ -174,12 +174,12 @@ def accept_result(hub,state,node,kind,p):
     workflows=WorkflowStore.__new__(WorkflowStore);workflows.config=hub.config;workflows.path=data_directory(hub.config)/'transactions'/'workflows.json'
     data=workflows._read();row=data['jobs'].get(request['job_id'])
     # A local denial must still clear an outstanding Agent request after its
-    # Wallet Server job was cancelled; it never revives or signs that job.
+    # Wallaby Dashboard job was cancelled; it never revives or signs that job.
     if p['status'] in ('denied','error'):
         request.update(state=p['status'],message=str(p.get('message',''))[:1000]);return
     if row and row.get('cancelled'):
         if kind=='broadcast_result':
-            row['broadcast_txid']=p.get('txid');request.update(state='complete',txid=p.get('txid'),message='Broadcast reported after Wallet Server cancellation; cancellation cannot undo it.');workflows._write(data)
+            row['broadcast_txid']=p.get('txid');request.update(state='complete',txid=p.get('txid'),message='Broadcast reported after Wallaby Dashboard cancellation; cancellation cannot undo it.');workflows._write(data)
         return
     if not row or row.get('completed'):raise ValueError('The requested transaction is closed.')
     if kind=='partial_sign_result':
@@ -276,7 +276,7 @@ def signing_state(hub,user,job_id,*,discover=False):
         pending={r.get('signer_id') for r in requests if r['state']=='pending'}
         completed={r.get('signer_id') for r in requests if r['state']=='complete'}
         wallet['nodes']=[n for n in wallet['nodes'] if n['signer_id'] not in pending|completed]
-        wallet['disc_help']='Load the required discs using the Agent’s Disc Operations page. Wallet Server checks loaded disc signers automatically; approve each signing request on Authorise. Private backups and passwords stay in the Agent’s protected workspace.'
+        wallet['disc_help']='Load the required discs using the Agent’s Disc Operations page. Wallaby Dashboard checks loaded disc signers automatically; approve each signing request on Authorise. Private backups and passwords stay in the Agent’s protected workspace.'
     row['broadcast_nodes']=[{'id':n['id'],'hostname':n['hostname']} for n in hub.registry.presence()['nodes'] if n['rpc_ready'] and n.get('blockchain',{}).get('state')=='ready' and 'automatic_broadcast_v1' in hub.caps.get(n['id'],set())]
     pending=max((dict(r,request_hash=k) for k,r in state['requests'].items() if r.get('job_id')==job_id and r['kind']=='broadcast_transaction'),key=lambda r:r.get('broadcast_attempt',0),default=None)
     row['broadcast_request']={k:pending.get(k) for k in ('state','node_id','message','txid')} if pending else None

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Loopback Wallet Server API for installed clients and Agents."""
+"""Loopback Wallaby Dashboard API for installed clients and Agents."""
 from balance_store import BalanceStore
 from wallet_names import source_suggestions
 from ownership import saved_bitaroo_destinations
@@ -42,7 +42,7 @@ from preferences import resource_id,FamilyStore,MISSING_OWNERSHIP,MissingOwnersh
 from address_book import shared_address_book
 from fees import FeeService,FeeUnavailable
 from diagnostic_log import DiagnosticLog
-from version import LABEL
+from version import BRAND, LABEL
 from node_bridge import NodeBridge
 from node_chain import RegistryRPC,configure as configure_nodes
 from descriptor_store import DescriptorStore
@@ -226,7 +226,7 @@ class Session:
     def write_log(self,data):
         text=data.get('text') or data.get('message') or data.get('label') or data.get('prompt') or data['type']
         if data.get('context'):text=data['context']+'\n'+text
-        user=self.user();self.diagnostic_log.append(user['name'] if user else 'Wallet Server',text)
+        user=self.user();self.diagnostic_log.append(user['name'] if user else 'Wallaby Dashboard',text)
     def record_activity(self,message,user_id=None):
         with self.lock:
             if self.closed or user_id is not None and self.user_id!=user_id:return
@@ -688,7 +688,9 @@ def create_server(state_dir,port=0,preferences_path=None,max_sessions=32,idle_se
                 if path=='/api/profile/save':
                     try:
                         if any(s.status in {'running','waiting'} for s in list(sessions.sessions.values())):raise ValueError('Finish or cancel active processes before saving a profile.')
-                        body=ProfileArchive(session.preferences_path).save()
+                        from profile_bitaroo_keys import password_header, BackupPassphraseRequired
+                        body=ProfileArchive(session.preferences_path).save(password_header(self.headers))
+                    except BackupPassphraseRequired as exc:return self.json({'error':str(exc),'code':'profile_passphrase_required'},428)
                     except (ValueError,OSError) as exc:return self.json({'error':str(exc)},400)
                     self.send_response(200);self.send_header('Content-Type','application/x-7z-compressed');self.send_header('Content-Disposition','attachment; filename="profile.7z"');self.send_header('Content-Length',str(len(body)));self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(body);return
                 if path=='/api/presence':
@@ -716,7 +718,7 @@ def create_server(state_dir,port=0,preferences_path=None,max_sessions=32,idle_se
                     notice_snapshot=FamilyStore(session.preferences_path).snapshot()
                     workflows.sync_run_warning(session.user_id,params.get('local_date',[''])[0],params.get('timezone',['UTC'])[0],session.current_page,notice_snapshot)
                     workflows.sync_node_warning(session.user_id,sessions.nodes.ready_for_builders(),session.current_page)
-                    workflows.sync_bitaroo_warnings(session.user_id,notice_snapshot,params.get('local_date',[''])[0],params.get('timezone',['UTC'])[0],session.current_page)
+                    workflows.sync_bitaroo_warnings(session.user_id,bitaroo.notices(),session.current_page)
                     if session.current_page=='nodes':
                         sessions.nodes.notifications(session.user_id,read=True)
                     return self.json(self.notices(session))
@@ -865,11 +867,11 @@ def create_server(state_dir,port=0,preferences_path=None,max_sessions=32,idle_se
                 if exc.status in (401,403):
                     return failure(403,'authentication_required','Log in to Wallet Desktop again.')
                 if exc.status==409:
-                    return failure(409,'revision_conflict','Reload the Bitaroo slot or sign in again.')
+                    return failure(409,'revision_conflict',str(exc) if str(exc).startswith(('Bitaroo records changed during verification','The Bitaroo records changed','The review changed')) else 'Reload the Bitaroo slot or sign in again.')
                 return failure(503,'vault_unavailable','Bitaroo sync storage is unavailable.')
             except (ValueError, TypeError, RecursionError) as exc:
                 # Never send a caller-supplied value or Python parser error.
-                known = str(exc) if isinstance(exc,ValueError) and str(exc).startswith(('Enter the complete Bitaroo','Could not read matching Bitaroo','The selected statement','A statement conflicts','Uploaded statements overlap','Select PDF statement','No Bitaroo settings','Select readable Bitaroo','Enable this Bitaroo account')) else 'Invalid Bitaroo sync request.'
+                known = str(exc) if isinstance(exc,ValueError) and str(exc).startswith(('Enter the complete Bitaroo','Could not read matching Bitaroo','The selected statement','A statement conflicts','Uploaded statements overlap','Select PDF statement','No Bitaroo settings','Select readable Bitaroo','Enable this Bitaroo account','Both Bitaroo PDFs','Both PDFs must','Select one Bitaroo ZIP','The ZIP','The Bitaroo ZIP','Choose a completed financial year','This Bitaroo review')) else 'Invalid Bitaroo sync request.'
                 return failure(400,'invalid_request',known)
             except OSError:
                 return failure(503,'vault_unavailable','Bitaroo sync storage is unavailable.')
@@ -1096,7 +1098,10 @@ def create_server(state_dir,port=0,preferences_path=None,max_sessions=32,idle_se
                 if path in ('/api/profile/load','/api/profile/clear'):
                     if any(s.status in {'running','waiting'} for s in list(sessions.sessions.values())):raise ValueError('Finish or cancel active processes before replacing or clearing the shared profile.')
                     manager=ProfileArchive(session.preferences_path)
-                    if path=='/api/profile/load':manager.load(parse_qs(urlsplit(self.path).query).get('name',[''])[0],body)
+                    if path=='/api/profile/load':
+                        from profile_bitaroo_keys import password_header, BackupPassphraseRequired
+                        try:manager.load(parse_qs(urlsplit(self.path).query).get('name',[''])[0],body,password_header(self.headers))
+                        except BackupPassphraseRequired as exc:return self.json({'error':str(exc),'code':'profile_passphrase_required'},428)
                     else:manager.replace()
                     bitaroo.reset();discovery.reset();fee_service.close();sessions.mobile.reset();sessions.auth.reset();sessions.close_all();sessions.user_activity.clear();sessions.nodes.reset()
                     fee_service=FeeService(sessions.nodes,busy=lambda:any(s.status in {'running','waiting'} for s in list(sessions.sessions.values())))
@@ -1332,7 +1337,7 @@ def create_server(state_dir,port=0,preferences_path=None,max_sessions=32,idle_se
 
 
 def main():
-    parser=argparse.ArgumentParser(description='Run the headless Wallaby Wallet Server')
+    parser=argparse.ArgumentParser(description='Run the headless Wallaby Dashboard Server')
     parser.add_argument('--agent-port',type=int,default=DEFAULT_AGENT_PORT,help='SSH loopback agent protocol port (default: 56443)')
     parser.add_argument('--no-browser',action='store_true',help=argparse.SUPPRESS);parser.add_argument('--port',type=int,default=38951,help='HTTP port (default: 38951; use 0 for an automatically selected port)')
     family=parser.add_mutually_exclusive_group()
@@ -1346,7 +1351,7 @@ def main():
     parser.add_argument('--mobile-ssh-host-key',default='/etc/ssh/ssh_host_ed25519_key.pub',help='Local OpenSSH Ed25519 public host key for phone pairing')
     args=parser.parse_args()
     if not 0<=args.port<=65535 or not 0<=args.agent_port<=65535:parser.error('Ports must be from 0 to 65535')
-    if args.port and args.port==args.agent_port:parser.error('Wallet Server and agent listeners need different ports')
+    if args.port and args.port==args.agent_port:parser.error('Wallaby Dashboard and agent listeners need different ports')
     if not 0<=args.mobile_port<=65535:parser.error('Mobile port must be from 0 to 65535')
     if args.mobile_port and args.mobile_port in (args.port,args.agent_port):parser.error('Mobile, Desktop API and Agent listeners need different ports')
     if args.max_sessions<1 or args.session_idle_hours<=0:parser.error('Session limit and idle hours must be positive')
@@ -1365,7 +1370,7 @@ def main():
     sessions.nodes.diagnostic_log.append('Service','Wallet Server '+LABEL+' listeners ready · pid='+str(os.getpid()))
     host='[::1]' if server.has_ipv6 else '127.0.0.1'
     url=f'http://{host}:{server.server_port}/'
-    print('Wallaby Wallet '+LABEL+' · '+str(ROOT),flush=True)
+    print(BRAND+' '+LABEL+' · '+str(ROOT),flush=True)
     print('Wallaby Wallet: '+url,flush=True)
     print(f'Wallaby Agent listener: loopback port {agent.server_port} (wallaby-agent JSON/HTTP v1 over SSH)',flush=True)
     if not server.has_ipv6 and not args.ipv4_only:print('IPv6 loopback is unavailable; using IPv4 loopback.',flush=True)

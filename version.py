@@ -1,8 +1,8 @@
-"""Product version; persisted schemas and signing protocols are independent."""
+"""Dashboard release labels and wire compatibility sequence."""
 VERSION='1'
-BUILD=57
-CHANNEL='Development'
-LABEL='V1 Build 57'
-BRAND='Wallaby Wallet'
-PRODUCT='Wallaby Wallet Server'
-PACKAGE_VERSION = f"{VERSION}.0.0~dev{BUILD}"
+BUILD=62
+CHANNEL='Stable'
+LABEL='V1'
+BRAND='Wallaby Dashboard'
+PRODUCT='Wallaby Dashboard Server'
+PACKAGE_VERSION=f"{VERSION}.0.0"

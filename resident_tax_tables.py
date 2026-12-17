@@ -142,7 +142,7 @@ def select(data,fy):
     return max(choices,key=lambda t:(t['source']==ATO,t['year']))
 
 def fetch(url):
-    with urlopen(Request(url,headers={'User-Agent':'WallabyWallet Server/1.0 public tax-table reader','Accept':'text/html,application/pdf'}),timeout=8) as r:
+    with urlopen(Request(url,headers={'User-Agent':'WallabyWallaby Dashboard/1.0 public tax-table reader','Accept':'text/html,application/pdf'}),timeout=8) as r:
         if urlparse(r.url).scheme!='https' or urlparse(r.url).hostname not in ('www.ato.gov.au','www.legislation.gov.au'):raise ValueError('Unexpected tax source redirect.')
         raw=r.read(2*1024*1024+1)
         if len(raw)>2*1024*1024:raise ValueError('Official tax source exceeds the document size limit.')

@@ -20,7 +20,7 @@ CAPS={'wallet_sync_offers_v1','wallet_policy_refresh_relay_v1','wallet_relay_v1'
 def digest(value):return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode()).hexdigest()
 def canonical(value):
     raw=json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False)
-    if PRIVATE.search(raw):raise ValueError('Private key material is forbidden in the Wallet Server exchange.')
+    if PRIVATE.search(raw):raise ValueError('Private key material is forbidden in the Wallaby Dashboard exchange.')
     return raw
 
 def equivalent(a,b):
@@ -214,7 +214,7 @@ class AgentHub:
         if not isinstance(caps,list) or len(caps)>32 or any(not isinstance(k,str) or not re.fullmatch('[a-z0-9_]{1,64}',k) for k in caps):raise ValueError('Invalid Agent capability list.')
         unsupported=sorted(set(caps)-CAPS)
         if unsupported:
-            self.registry.diagnostic_log.append('Agent protocol','Unsupported capabilities: '+', '.join(unsupported)+'; Wallet Server '+__import__('version').LABEL+'; Agent '+str(c.get('agent_version','unknown'))+'.')
+            self.registry.diagnostic_log.append('Agent protocol','Unsupported capabilities: '+', '.join(unsupported)+'; Wallaby Dashboard '+__import__('version').LABEL+'; Agent '+str(c.get('agent_version','unknown'))+'.')
             raise ValueError('Unsupported Agent capabilities.')
         from desktop_workflow_index import (WITHDRAW_CAP, WITHDRAW_RECEIPT, acknowledge_withdrawal,
                                             withdrawn, withdrawal_proposals)
@@ -228,7 +228,7 @@ class AgentHub:
             kind=item['kind'];p=item['payload']
             if kind=='vault_public':
                 public_vault(p)
-                if p['chain']!='main':raise ValueError('Wallet Server vault monitoring requires mainnet.')
+                if p['chain']!='main':raise ValueError('Wallaby Dashboard vault monitoring requires mainnet.')
             elif kind=='transaction_builder_psbt':
                 if not isinstance(p,dict) or set(p)!={'version','chain','psbt','transaction_hash','vault','review','stage','immutable'} or type(p['version']) is not int or p['version']!=1 or p['chain']!='main' or p['stage']!=2 or p['immutable'] is not True:raise ValueError('Invalid immutable Vault Builder export.')
                 public_vault(p['vault'])

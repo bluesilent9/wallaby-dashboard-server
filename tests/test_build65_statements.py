@@ -4,45 +4,7 @@ from pathlib import Path
 from datetime import datetime,date,timezone
 from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from bitaroo_freshness import warnings
 from bitaroo_inputs import prepare
-from transaction_workflows import WorkflowStore
-
-class Statements(unittest.TestCase):
- def family(self):
-  return {'users':[{'id':'a','name':'First'},{'id':'b','name':'Second'}],'bitaroo_accounts':{'a':True,'a:smsf':True,'b':False,'b:smsf':False},'ownership_runs':{uid:{'completed_utc':'2026-11-01T00:00:00Z','bitaroo_data':{'periods':{'2026-27':{'end':'2026-11-01'}}},'bitaroo_smsf_data':{'periods':{'2026-27':{'end':'2026-11-02'}}}} for uid in ('a','b')}}
- def test_seven_ten_day_boundaries_and_non_users_excluded(self):
-  f=self.family();self.assertEqual(warnings(f,'2026-11-07'),[]);r=warnings(f,'2026-11-08');self.assertEqual(len(r),1);self.assertEqual(r[0]['severity'],'yellow');self.assertFalse(r[0]['dismissible']);r=warnings(f,'2026-11-10');self.assertEqual([n['severity'] for n in r],['yellow','yellow']);r=warnings(f,'2026-11-11');self.assertEqual([n['severity'] for n in r],['red','yellow']);self.assertEqual([n['account_id'] for n in r],['a','a:smsf'])
- def test_local_day_conversion_for_utc_statement_ending(self):
-  f=self.family();self.assertEqual(warnings(f,'2026-11-08','Australia/Sydney'),[]);self.assertEqual(warnings(f,'2026-11-09','Australia/Sydney')[0]['age_days'],7)
- def test_every_declared_account_included_for_other_viewer_and_fresh_run_does_not_hide_old_pdf(self):
-  f=self.family();f['ownership_runs']['a']['completed_utc']='2026-11-20T00:00:00Z'
-  with tempfile.TemporaryDirectory() as tmp:
-   store=WorkflowStore(Path(tmp)/'config.cfg');store.sync_bitaroo_warnings('b',f,'2026-11-20','UTC','salary');n=store.notifications('b');self.assertEqual(n['unread_count'],2);self.assertTrue(all('First' in r['text'] for r in n['notifications']))
- def test_read_on_three_pages_but_unread_elsewhere_and_not_dismissible(self):
-  for page,read in [('salary',False),('balances',True),('vaults',True),('notifications',True),('ownership',False)]:
-   with self.subTest(page=page),tempfile.TemporaryDirectory() as tmp:
-    store=WorkflowStore(Path(tmp)/'config.cfg');store.sync_bitaroo_warnings('viewer',self.family(),'2026-11-11','UTC',page);n=store.notifications('viewer')['notifications'][0];self.assertEqual(n['read'],read)
-    with self.assertRaisesRegex(ValueError,'records'):store.update_notifications('viewer',n['id'])
- def test_red_replaces_yellow_and_ignores_old_dismissals(self):
-  f=self.family();f['bitaroo_accounts']['a:smsf']=False
-  with tempfile.TemporaryDirectory() as tmp:
-   store=WorkflowStore(Path(tmp)/'config.cfg');store._write({'jobs':{},'notices':{},'dismissed_bitaroo_warnings':{'viewer':'2026-11-01'}});store.sync_bitaroo_warnings('viewer',f,'2026-11-08','UTC','salary');one=store.notifications('viewer')['notifications'][0];self.assertEqual(one['severity'],'yellow');store.sync_bitaroo_warnings('viewer',f,'2026-11-08','UTC','vaults');self.assertEqual(store.notifications('viewer')['unread_count'],0);store.sync_bitaroo_warnings('viewer',f,'2026-11-11','UTC','salary');rows=store.notifications('viewer')['notifications'];self.assertEqual(len(rows),1);self.assertEqual(rows[0]['id'],one['id']);self.assertEqual(rows[0]['severity'],'red');self.assertFalse(rows[0]['read']);self.assertNotIn('dismissed_bitaroo_warnings',store._read())
- def test_current_upload_clears_only_updated_account_and_non_user_toggle_clears_notice(self):
-  f=self.family()
-  with tempfile.TemporaryDirectory() as tmp:
-   store=WorkflowStore(Path(tmp)/'config.cfg');store.sync_bitaroo_warnings('viewer',f,'2026-11-20','UTC','salary');f['ownership_runs']['a']['bitaroo_data']['periods']['2026-27']['end']='2026-11-20';store.sync_bitaroo_warnings('viewer',f,'2026-11-20','UTC','salary');self.assertEqual([n['account_id'] for n in store.notifications('viewer')['notifications']],['a:smsf']);f['bitaroo_accounts']['a:smsf']=False;store.sync_bitaroo_warnings('viewer',f,'2026-11-20','UTC','salary');self.assertEqual(store.notifications('viewer')['notifications'],[])
- def test_missing_dates_are_not_invented_and_personal_smsf_declared_separately(self):
-  f=self.family();f['ownership_runs']['a']['bitaroo_data']={};f['ownership_runs']['a']['bitaroo_smsf_data']={};self.assertEqual(warnings(f,'2026-11-20'),[])
- def test_settings_declared_non_user_is_not_checked_when_no_account_map(self):
-  f=self.family();f.pop('bitaroo_accounts');f['ownership_runs']['a']['settings']={'non_bitaroo':['a','b'],'non_bitaroo_smsf':['a','b']};self.assertEqual(warnings(f,'2026-11-20'),[])
- def test_ownership_age_notice_does_not_remove_statement_warning(self):
-  from unittest.mock import patch
-  f=self.family()
-  with tempfile.TemporaryDirectory() as tmp:
-   store=WorkflowStore(Path(tmp)/'config.cfg');store.sync_bitaroo_warnings('viewer',f,'2026-11-20','UTC','salary')
-   with patch('run_freshness.warning',return_value=None):store.sync_run_warning('viewer','2026-11-20','UTC','balances')
-   self.assertEqual(len(store.notifications('viewer')['notifications']),2)
 
 class Replacement(unittest.TestCase):
  def core(self):

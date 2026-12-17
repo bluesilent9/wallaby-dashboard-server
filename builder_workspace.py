@@ -1,6 +1,6 @@
 """Single-creator builder workspaces and receipt-tracked local cleanup requests.
 
-A receipt proves durable delivery only. Wallet Server never deletes node artifacts,
+A receipt proves durable delivery only. Wallaby Dashboard never deletes node artifacts,
 requests secrets, or treats delivery as local approval/deletion confirmation.
 """
 import copy,hashlib,json,os,re,threading,uuid
@@ -146,7 +146,7 @@ class BuilderWorkspace:
    from transaction_workflows import WorkflowStore
    workflows=WorkflowStore(self.config);jobs=workflows._read()['jobs']
    active=[jobs[op] for op in row['operations'] if op in jobs and not jobs[op].get('cancelled')]
-   # Node-verified broadcast is already final. Closing this Wallet Server build
+   # Node-verified broadcast is already final. Closing this Wallaby Dashboard build
    # cannot require destruction or cancellation of Agent signing artifacts.
    if active and all(job.get('broadcast_txid') for job in active):
     for job in active:
@@ -186,7 +186,7 @@ class BuilderWorkspace:
   for node,t in targets.items():
    p={'kind':'builder_cancel','version':1,'builder':'wallet' if kind=='policy' else kind,'workspace_id':row['id'],'cancellation_id':batch_id,'operations':sorted(t['operations']),'request_hashes':sorted(t['request_hashes']),'exports':t['exports'],'require_local_authorisation':True,'backup_option':True}
    p['request_id']=digest(p);t['proposal']=p;t['request_hash']=digest(p)
-  # Stop Wallet Server coordination durably before withdrawing any original requests.
+  # Stop Wallaby Dashboard coordination durably before withdrawing any original requests.
   with storage_lock(self.config):
    s=self.read();current=s['workspaces'][kind];current['cancellation_id']=batch_id;s['cancellations'][batch_id]={'kind':kind,'workspace_id':row['id'],'owner_id':user,'created_utc':stamp(),'operations':list(row['operations']),'targets':targets,'complete':not targets}
    if not targets:s['workspaces'].pop(kind)
@@ -212,10 +212,10 @@ class BuilderWorkspace:
    if batch['kind'] in ('wallet','policy'):
     with hub.edit() as state:
      for request in state['requests'].values():
-      if request.get('renewal_workspace_id')==batch['workspace_id'] and request.get('state')=='pending':request.update(state='cancelled',message='Vault renewal cancelled on Wallet Server; retain any already approved policies.')
+      if request.get('renewal_workspace_id')==batch['workspace_id'] and request.get('state')=='pending':request.update(state='cancelled',message='Vault renewal cancelled on Wallaby Dashboard; retain any already approved policies.')
     with hub.wallet_builder.edit() as state:
      for operation in operations:
-      if operation in state['sessions']:state['sessions'][operation].update(state='cancelled',message='Cancelled on Wallet Server. Local Agent cleanup requires separate authorisation.')
+      if operation in state['sessions']:state['sessions'][operation].update(state='cancelled',message='Cancelled on Wallaby Dashboard. Local Agent cleanup requires separate authorisation.')
    else:
     from transaction_workflows import WorkflowStore
     store=WorkflowStore(self.config)
@@ -224,7 +224,7 @@ class BuilderWorkspace:
      if job and not job.get('completed') and not job.get('cancelled'):store.cancel(user,operation,reason='cancelled')
     with hub.edit() as state:
      for request in state['requests'].values():
-      if (request.get('job_id') in operations or request.get('workspace_id')==batch['workspace_id']) and request.get('state')=='pending':request.update(state='cancelled',message='Wallet Server build cancelled; local Agent cleanup requires authorisation.')
+      if (request.get('job_id') in operations or request.get('workspace_id')==batch['workspace_id']) and request.get('state')=='pending':request.update(state='cancelled',message='Wallaby Dashboard build cancelled; local Agent cleanup requires authorisation.')
     for key,lease in list(hub.leases.items()):
      if lease['user_id']==user:hub.leases.pop(key,None)
    with storage_lock(self.config):

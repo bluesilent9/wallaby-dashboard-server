@@ -9,6 +9,7 @@ from ownership_workspace import restore_workspace
 from transaction_templates import TemplateStore,clean_diagram
 from transaction_workflows import WorkflowStore
 from signed_psbt import decode,utxos,verify_input,validate_upload
+from profile_bitaroo_keys import FILENAME as BITAROO_BACKUP
 
 MAX_BYTES=2*1024**3
 MAX_FILES=20000
@@ -68,7 +69,7 @@ def safe_name(name):
         raise ValueError('Service-only Bitaroo credentials cannot be imported.')
     if path.parts[:2]==('data',GUEST_DEVICES):
         raise ValueError('Device guest enrollments cannot be imported.')
-    if path.parts[0] not in (*ROOTS,'profile.json'):raise ValueError('Unexpected file in profile archive.')
+    if path.parts[0] not in (*ROOTS,'profile.json',BITAROO_BACKUP):raise ValueError('Unexpected file in profile archive.')
     if len(path.parts)>1 and path.parts[0] not in ('data','templates'):raise ValueError('Unexpected profile directory.')
     return path
 
@@ -95,21 +96,21 @@ def validate(root):
     seen=set()
     for r in raw['ownership']:
         if not isinstance(r,dict) or not isinstance(r.get('id'),str) or r['id'] in seen or not isinstance(r.get('name'),str) or not isinstance(r.get('source'),str) or r.get('kind') not in ('descriptor','wallet','exchange','bitaroo') or r.get('owner_id') is not None and r['owner_id'] not in ids:raise ValueError('Invalid ownership record in profile.')
-        if 'dashboard_name' in r and (not isinstance(r['dashboard_name'],str) or not r['dashboard_name'].strip() or len(r['dashboard_name'])>1000 or any(ord(c)<32 or ord(c)==127 for c in r['dashboard_name'])):raise ValueError('Invalid Wallet Server wallet name in profile.')
+        if 'dashboard_name' in r and (not isinstance(r['dashboard_name'],str) or not r['dashboard_name'].strip() or len(r['dashboard_name'])>1000 or any(ord(c)<32 or ord(c)==127 for c in r['dashboard_name'])):raise ValueError('Invalid Wallaby Dashboard wallet name in profile.')
         if 'dashboard_name_history' in r:
             history=r['dashboard_name_history']
-            if not isinstance(history,list) or len(history)>10000:raise ValueError('Invalid Wallet Server rename history.')
+            if not isinstance(history,list) or len(history)>10000:raise ValueError('Invalid Wallaby Dashboard rename history.')
             previous=None
             for event in history:
-                if not isinstance(event,dict) or set(event)-{'old_name','new_name','changed_utc','user_id'}:raise ValueError('Invalid Wallet Server rename event.')
+                if not isinstance(event,dict) or set(event)-{'old_name','new_name','changed_utc','user_id'}:raise ValueError('Invalid Wallaby Dashboard rename event.')
                 for field in ('old_name','new_name'):
                     v=event.get(field)
-                    if not isinstance(v,str) or not v.strip() or len(v)>1000 or any(ord(c)<32 or ord(c)==127 for c in v):raise ValueError('Invalid historical Wallet Server name.')
+                    if not isinstance(v,str) or not v.strip() or len(v)>1000 or any(ord(c)<32 or ord(c)==127 for c in v):raise ValueError('Invalid historical Wallaby Dashboard name.')
                 from datetime import datetime
-                if not isinstance(event.get('changed_utc'),str) or datetime.fromisoformat(event['changed_utc']).utcoffset()!=__import__('datetime').timedelta(0):raise ValueError('Invalid Wallet Server rename UTC timestamp.')
-                if previous is not None and event['old_name']!=previous:raise ValueError('Broken Wallet Server rename lineage.')
+                if not isinstance(event.get('changed_utc'),str) or datetime.fromisoformat(event['changed_utc']).utcoffset()!=__import__('datetime').timedelta(0):raise ValueError('Invalid Wallaby Dashboard rename UTC timestamp.')
+                if previous is not None and event['old_name']!=previous:raise ValueError('Broken Wallaby Dashboard rename lineage.')
                 previous=event['new_name']
-            if history and previous!=r.get('dashboard_name',r['name']):raise ValueError('Wallet Server rename history differs from its current name.')
+            if history and previous!=r.get('dashboard_name',r['name']):raise ValueError('Wallaby Dashboard rename history differs from its current name.')
         seen.add(r['id'])
     cfg=root/'config.cfg';FamilyStore(cfg)
     if (root/'descriptors.cfg').exists():
@@ -120,6 +121,10 @@ def validate(root):
     if (root/'data/password-auth.json').exists():
         from password_auth import PasswordAuth, validate as validate_password_auth
         auth_state=validate_password_auth(PasswordAuth(cfg).read(),ids)
+    if (root/BITAROO_BACKUP).exists():
+        from profile_bitaroo_keys import read_envelope
+        if not auth_state:raise ValueError('Bitaroo backup keys require a Wallaby Dashboard identity.')
+        read_envelope(root/BITAROO_BACKUP)
     from desktop_transaction_draft import DIRECTORY, records as desktop_drafts
     desktop_drafts(root/'data'/DIRECTORY,
                    auth_state['server_id'] if auth_state else None,ids)
@@ -249,12 +254,24 @@ def portable_state(stage):
 
 class ProfileArchive:
     def __init__(self,config):self.config=Path(config).resolve()
-    def save(self):
+    def save(self,passphrase=None):
         with tempfile.TemporaryDirectory(prefix='.profile-save-',dir=self.config.parent) as folder:
             stage=Path(folder)/'contents';stage.mkdir(mode=0o700)
             from password_auth import PasswordAuth, auth_lock
+            from bitaroo_credentials import BitarooStore
+            from profile_bitaroo_keys import seal
             auth=PasswordAuth(self.config)
-            with auth_lock(auth.path),storage_lock(self.config),FamilyStore(self.config).transaction():
+            with auth_lock(auth.path),storage_lock(self.config),FamilyStore(self.config).transaction() as family:
+                identity=(auth.read() or {}).get('server_id')
+                if identity:
+                    saved=BitarooStore(self.config).read(identity)
+                    keys={u['id']:saved[u['id']] for u in family['users'] if saved.get(u['id'])}
+                    if keys:
+                        from bitaroo_api_sync import LedgerStore,key_for
+                        accounts=LedgerStore(self.config).read()['accounts']
+                        active=[key_for(uid,kind) for uid,slots in keys.items() for kind in slots
+                                if accounts.get(key_for(uid,kind),{}).get('activated')]
+                        seal(stage/BITAROO_BACKUP,keys,active,identity,passphrase)
                 for name in ROOTS:
                     source=self.config if name=='config.cfg' else self.config.with_name(name)
                     if not source.exists():continue
@@ -270,7 +287,7 @@ class ProfileArchive:
             archive=Path(folder)/'profile.7z';run(['a','-t7z','-mx=9','-mmt=2',str(archive),'.'],cwd=stage)
             if archive.stat().st_size>256*1024*1024:raise ValueError('The compressed profile exceeds the 256 MB upload limit.')
             return archive.read_bytes()
-    def load(self,name,body):
+    def load(self,name,body,passphrase=None):
         if name!='profile.7z':raise ValueError('Select the file named exactly profile.7z.')
         with tempfile.TemporaryDirectory(prefix='.profile-load-',dir=self.config.parent) as folder:
             archive=Path(folder)/'profile.7z';archive.write_bytes(body);stage=Path(folder)/'contents';stage.mkdir(mode=0o700)
@@ -292,6 +309,12 @@ class ProfileArchive:
             run(['x','-y','-o'+str(stage),str(archive)])
             try:validate(stage)
             except (KeyError,TypeError,AttributeError,RecursionError,UnicodeError) as exc:raise ValueError('Invalid data in profile archive; no profile was replaced.') from exc
+            if (stage/BITAROO_BACKUP).exists():
+                from password_auth import PasswordAuth
+                from profile_bitaroo_keys import stage_restore
+                config=stage/'config.cfg'
+                users={u['id'] for u in FamilyStore(config).snapshot()['users']}
+                stage_restore(stage,PasswordAuth(config).read()['server_id'],users,passphrase)
             self.replace(stage)
     def replace(self,stage=None):
         # Access grants are local to an installation, never restored from a profile.
@@ -388,7 +411,9 @@ class ProfileArchive:
                         target.chmod(0o600)
             backup=Path(folder);installed=[];moved=[]
             try:
-                for name in ROOTS:
+                restoring_keys=stage is not None and (stage/BITAROO_PRIVATE).is_dir()
+                roots=(*ROOTS,BITAROO_PRIVATE) if restoring_keys else ROOTS
+                for name in roots:
                     target=self.config if name=='config.cfg' else self.config.with_name(name)
                     if target.exists():os.replace(target,backup/name);moved.append((name,target))
                     if stage is not None and (stage/name).exists():

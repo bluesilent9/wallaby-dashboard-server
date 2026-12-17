@@ -1,4 +1,4 @@
-"""Forget a Wallet Server route and its obligations; never delete remote wallet files.
+"""Forget a Wallaby Dashboard route and its obligations; never delete remote wallet files.
 
 Keep applied evidence for audit. Node-bound pending work is withdrawn, not
 reported successful. Physical disc tasks can remain unassigned for another Agent.
@@ -52,7 +52,7 @@ def remove(registry,node,user,confirmed):
             if portable and row['state']=='active':row.update(node_id=None,previous_node_id=node,hostname='Choose Agent with matching archive disc',status='Choose an Agent with this disc loaded')
             else:
                 row['node_deleted']=True
-                if row['state']=='active':row.update(state='withdrawn',status='Node removed; Wallet Server no longer requests this operation. Unknown local disc outcomes require local review.')
+                if row['state']=='active':row.update(state='withdrawn',status='Node removed; Wallaby Dashboard no longer requests this operation. Unknown local disc outcomes require local review.')
         if archive:archive['revision']+=1
         work=states.get('builder-workspaces.json',{})
         for batch in work.get('cancellations',{}).values():

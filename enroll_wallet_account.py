@@ -60,7 +60,7 @@ class Tunnel:
             response = connection.getresponse()
             body = response.read(2 * 1024 * 1024 + 1)
             if response.status != 200 or len(body) > 2 * 1024 * 1024:
-                raise ValueError(f'Wallet Server refused {path} (HTTP {response.status}).')
+                raise ValueError(f'Wallaby Dashboard refused {path} (HTTP {response.status}).')
             return json.loads(body)
         finally:
             connection.close()
@@ -85,7 +85,7 @@ def enroll(tunnel, *, user, name, password, expected_server=None):
     if (not re.fullmatch('[a-f0-9]{64}', server) or response['client_identity'] != user
             or info.get('server_identity') not in (None, server)
             or expected_server not in (None, server)):
-        raise ValueError('Wallet Server or account identity changed during enrollment.')
+        raise ValueError('Wallaby Dashboard or account identity changed during enrollment.')
     ids = {'client': user, 'server': server}
     record = opaque('finishRegistration', password=password, identifiers=ids,
                     keyStretching=STRETCH, clientRegistrationState=started['clientRegistrationState'],
@@ -95,12 +95,12 @@ def enroll(tunnel, *, user, name, password, expected_server=None):
         'id': response['id'], 'record': record['registrationRecord'], 'request': started['startLoginRequest'],
     })
     if challenge['server_identity'] != server or challenge['client_identity'] != user:
-        raise ValueError('Wallet Server or account identity changed during proof.')
+        raise ValueError('Wallaby Dashboard or account identity changed during proof.')
     verified = opaque('finishLogin', password=password, identifiers=ids, keyStretching=STRETCH,
                       clientLoginState=started['clientLoginState'], loginResponse=challenge['response'])
     result = tunnel.request('/api/auth/finish', {'id': challenge['id'], 'request': verified['finishLoginRequest']})
     if result.get('user', {}).get('id') != user:
-        raise ValueError('Wallet Server did not confirm the selected account.')
+        raise ValueError('Wallaby Dashboard did not confirm the selected account.')
     tunnel.token = result['session_token']
     tunnel.request('/api/logout', {})
     return user
@@ -109,7 +109,7 @@ def enroll(tunnel, *, user, name, password, expected_server=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=38951, help='Local port of the verified SSH tunnel')
-    parser.add_argument('--server-id', help='Expected Wallet Server identity, if already known')
+    parser.add_argument('--server-id', help='Expected Wallaby Dashboard identity, if already known')
     account = parser.add_mutually_exclusive_group(required=True)
     account.add_argument('--user-id', help='ID of the existing account without a password')
     account.add_argument('--first-user', help='Create the first family profile with this display name')
@@ -117,7 +117,7 @@ def main():
     if not 1 <= args.port <= 65535 or args.user_id and not re.fullmatch('[a-f0-9]{32}', args.user_id):
         parser.error('Supply a valid local port and account ID.')
     if args.server_id and not re.fullmatch('[a-f0-9]{64}', args.server_id):
-        parser.error('Supply a valid Wallet Server identity.')
+        parser.error('Supply a valid Wallaby Dashboard identity.')
     password = getpass('New password on this trusted client: ')
     if (not 8 <= len(password) <= 1024 or not any(char in '0123456789' for char in password)
             or not any(unicodedata.category(char)[0] in 'PS' for char in password)):
