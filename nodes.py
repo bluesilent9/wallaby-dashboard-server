@@ -57,7 +57,7 @@ class NodeRegistry:
         from datetime import datetime,timezone
         with self.lock:
             active=[c['hostname']+' · Agent '+str(c.get('agent_version') or 'not reported')+' · '+str(len(c.get('rpc_methods',[])))+' read-only methods' for c in self.connections.values()]
-        header=LABEL+' · Wallet Server diagnostic export\n'+datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M:%S UTC')+' · Export time\nRetention: 7 UTC calendar days, maximum 1 MiB per day. No RPC payloads or credentials.\nConnected Agents: '+(' ; '.join(sorted(active)) if active else 'none')+'\n\n'
+        header=LABEL+' · Wallaby Dashboard diagnostic export\n'+datetime.now(timezone.utc).strftime('%d/%m/%Y %H:%M:%S UTC')+' · Export time\nRetention: 7 UTC calendar days, maximum 1 MiB per day. No RPC payloads or credentials.\nConnected Agents: '+(' ; '.join(sorted(active)) if active else 'none')+'\n\n'
         return header+self.diagnostic_log.text()
     @staticmethod
     def validate(data):
@@ -341,7 +341,7 @@ def create_agent_server(registry,port=DEFAULT_AGENT_PORT,gate=None,ipv6=True,ipv
             except Exception as exc:
                 if self.path in (AGENT_PRESENCE,REMOTE_NODE_LOGS):
                     return self.reply({'error':'Client presence or diagnostics is unavailable.'},503)
-                registry.protocol_error(self.path,exc);self.reply({'error':'Wallet Server Agent request failed. See Administration → Logs.'},500)
+                registry.protocol_error(self.path,exc);self.reply({'error':'Wallaby Dashboard Agent request failed. See Administration → Logs.'},500)
     class Server(ThreadingHTTPServer):daemon_threads=True;allow_reuse_address=True
     class IPv6Server(Server):
         address_family=socket.AF_INET6

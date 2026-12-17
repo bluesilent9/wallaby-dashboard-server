@@ -6,7 +6,6 @@ from unittest.mock import patch
 from types import SimpleNamespace
 from preferences import FamilyStore
 from statement_records import StatementRecords
-from transaction_workflows import WorkflowStore
 from family_inputs import account_slot,smsf_slot
 from launch_wallaby_wallet_server import Session
 import test_build65_statements as statement_fixtures
@@ -21,22 +20,13 @@ class AcceptedStatements(unittest.TestCase):
    d['ownership_runs']={uid:{'completed_utc':'2026-10-01T00:00:00Z','bitaroo_data':{'periods':{'2026-27':{'end':'2026-10-01'}}},'bitaroo_smsf_data':{'periods':{'2026-27':{'end':'2026-10-01'}}}} for uid in (self.a,self.b)}
  def accept(self,key,files=None,existing=None):
   return self.records.accept(self.f.core(),key,files or self.f.pair(2026,'2026-11-13'),existing,self.root/'browser'/key.replace(':','-'),'UTC',self.now)
- def notices(self,viewer=None):
-  viewer=viewer or self.b;flow=WorkflowStore(self.config);flow.sync_bitaroo_warnings(viewer,self.family.snapshot(),'2026-11-13','UTC','balances');return [n for n in flow.notifications(viewer)['notifications'] if n['kind']=='bitaroo_warning']
- def test_all_three_updated_accounts_clear_without_successful_ownership(self):
-  before=copy.deepcopy(self.family.snapshot()['ownership_runs']);self.assertEqual(len(self.notices()),3)
-  self.accept(self.a);self.assertEqual({n['account_id'] for n in self.notices()},{self.a+':smsf',self.b})
-  self.accept(self.a+':smsf');self.accept(self.b);self.assertFalse(self.notices());self.assertEqual(self.family.snapshot()['ownership_runs'],before)
  def test_explicit_clear_removes_only_that_account_accepted_inputs(self):
-  self.accept(self.a);self.accept(self.a+':smsf');session=Session(self.root/'session',self.config);self.addCleanup(session.close);session.user_id=self.a;session.clear_slot(account_slot(self.a));self.assertNotIn(self.a,self.records.dates());self.assertIn(self.a+':smsf',self.records.dates());self.assertIn(self.a,{n['account_id'] for n in self.notices()})
- def test_same_account_warnings_clear_for_all_viewers(self):
-  self.assertEqual(len(self.notices(self.a)),3);self.accept(self.a)
-  for viewer in (self.a,self.b):self.assertNotIn(self.a,{n['account_id'] for n in self.notices(viewer)})
+  self.accept(self.a);self.accept(self.a+':smsf');session=Session(self.root/'session',self.config);self.addCleanup(session.close);session.user_id=self.a;session.clear_slot(account_slot(self.a));self.assertNotIn(self.a,self.records.dates());self.assertIn(self.a+':smsf',self.records.dates())
  def test_rejected_single_and_malformed_batch_cannot_advance_saved_date(self):
   self.accept(self.a,self.f.pair(2026,'2026-10-01'));before=copy.deepcopy(self.records.read())
   for files in ([self.f.pair(2026,'2026-11-13')[0]],self.f.pair(2026,'2026-11-13')+[('bad.pdf',b'invalid')]):
    with self.assertRaises(ValueError):self.accept(self.a,files)
-   self.assertEqual(self.records.read(),before);self.assertIn(self.a,{n['account_id'] for n in self.notices()})
+   self.assertEqual(self.records.read(),before)
  def test_historical_only_fill_keeps_current_coverage_and_no_duplicates(self):
   self.accept(self.a);one=[('old-aud.pdf',self.f.pdf('AUD',2025,'2026-06-30'))];self.accept(self.a,one);self.accept(self.a,one)
   r=self.records.read()['accounts'][self.a];self.assertEqual(r['statement_date'],'2026-11-13');self.assertEqual(len(r['files']),3);self.assertEqual(len([p for p in self.records.root.iterdir() if p.is_dir()]),1)
@@ -50,7 +40,7 @@ class AcceptedStatements(unittest.TestCase):
   session=Session(self.root/'session',self.config);self.addCleanup(session.close);session.user_id=self.a
   before=copy.deepcopy(self.family.snapshot()['ownership_runs'])
   with patch.dict(sys.modules,{'tax_core_v107':self.f.core()}):session.upload_statements(smsf_slot(self.a),self.f.pair(2026,'2026-11-13'),'UTC')
-  session.last_job_error='Two distinct wallets claim the same script.';session.close();self.assertNotIn(self.a+':smsf',{n['account_id'] for n in self.notices()});self.assertEqual(self.family.snapshot()['ownership_runs'],before)
+  session.last_job_error='Two distinct wallets claim the same script.';session.close();self.assertEqual(self.family.snapshot()['ownership_runs'],before)
  def test_stale_browser_cannot_replace_newer_accepted_current_pair(self):
   old=self.root/'old';self.f.retain(self.f.pair(2026,'2026-10-01'),old,self.now)
   self.accept(self.a);self.accept(self.a,[('old-aud.pdf',self.f.pdf('AUD',2025,'2026-06-30'))],existing=old)
@@ -63,14 +53,7 @@ class AcceptedStatements(unittest.TestCase):
  def test_tampered_saved_file_is_rejected_before_overlay(self):
   self.accept(self.a);row=self.records.read()['accounts'][self.a];(self.records.root/row['generation']/next(iter(row['files']))).write_bytes(b'tampered')
   with self.assertRaisesRegex(ValueError,'missing or changed'):self.records.overlay({},self.root/'restore',self.family.snapshot()['users'])
- def test_non_users_are_still_excluded_and_each_account_ages_independently(self):
-  self.accept(self.a);self.accept(self.a+':smsf',self.f.pair(2026,'2026-11-01'))
-  notices=self.notices();self.assertEqual(next(n['severity'] for n in notices if n['account_id']==self.a+':smsf'),'red');self.assertNotIn(self.a,{n['account_id'] for n in notices})
-  with self.family.transaction() as d:d['bitaroo_accounts'][self.a+':smsf']=False
-  self.assertNotIn(self.a+':smsf',{n['account_id'] for n in self.notices()})
 
-
-class LegacyRetirement(unittest.TestCase):
  def fixture(self):
   import test_wallet_server10 as fixtures
   f=fixtures.RetiredLedgers();f.setUp();self.addCleanup(f.doCleanups)

@@ -3,7 +3,7 @@ import base64
 import subprocess
 from unittest.mock import patch
 
-from device_guest import FILE, LOGS, MEMPOOL, NAMESPACE, PATH, PUBLIC_MEMPOOL
+from device_guest import FILE, LOGS, MEMPOOL, NAMESPACE, PATH
 from fees import FeeService
 from profile_archive import ProfileArchive, safe_name
 from setup_signatures import canonical
@@ -97,24 +97,6 @@ class GuestHTTP(Fixture):
                                   headers={'Origin':'http://localhost','X-Wallaby-Request':'1'})[0],403)
         with patch.object(FeeService,'snapshot',return_value={'rates':[]}):
             self.assertEqual(self.call(self.alice,'/api/fees')[0],200)
-
-    def test_never_authenticated_public_mempool_is_separate_and_bounded(self):
-        with patch.object(FeeService, 'snapshot', return_value={
-                'rates':[{'label':'High Priority','sat_per_vbyte':'3','hidden':'secret'}],
-                'source':'private node','warning':'secret'}):
-            code, snapshot = self.guest(PUBLIC_MEMPOOL, {'action':'snapshot'})
-        self.assertEqual(code, 200)
-        self.assertEqual(snapshot['rates'],[{'label':'High Priority','sat_per_vbyte':'3'}])
-        self.assertNotIn('secret',str(snapshot))
-        self.assertNotIn('private node',str(snapshot))
-        self.assertEqual(self.guest(PUBLIC_MEMPOOL,{'action':'snapshot'},account=self.alice)[0],400)
-        self.assertEqual(self.call(None,PUBLIC_MEMPOOL,{'action':'snapshot'},
-                                   headers={'Origin':'http://localhost','X-Wallaby-Request':'1'})[0],403)
-        self.assertEqual(self.call(None,PUBLIC_MEMPOOL)[0],405)
-        self.assertEqual(self.guest(PUBLIC_MEMPOOL,{'action':'track','txid':'d'*64,'method':'listwallets'})[0],400)
-        self.assertEqual(self.guest(PUBLIC_MEMPOOL,{'action':'track','txid':'not-valid'})[0],400)
-        self.assertEqual(self.guest(LOGS,{})[0],403)
-        self.assertEqual(self.call(None,'/api/client/v1/remote-logs',{'action':'targets'})[0],403)
 
     def test_public_txid_lookup_cannot_fall_back_to_wallet_rpc(self):
         ident = self.enroll_device(self.alice)

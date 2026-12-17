@@ -17,7 +17,7 @@ OPAQUE_SLOTS=threading.BoundedSemaphore(2)
 
 def opaque(action,params=None):
     binary=os.environ.get('WALLABY_NODE') or shutil.which('node') or shutil.which('nodejs')
-    if not binary:raise ValueError('Password login requires Node.js. Install the updated Wallet Server package.')
+    if not binary:raise ValueError('Password login requires Node.js. Install the updated Wallaby Dashboard package.')
     if not OPAQUE_SLOTS.acquire(blocking=False):raise ValueError('Password service is busy. Please try again shortly.')
     try:
         p=subprocess.run([binary,str(Path(__file__).parent/'vendor/opaque/worker.cjs')],input=json.dumps({'action':action,'params':params}),text=True,capture_output=True,timeout=15,check=True)

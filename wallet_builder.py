@@ -43,11 +43,11 @@ class WalletBuilder:
         if self.path.exists():
             with self.edit() as state:
                 for h,row in state['sessions'].items():
-                    if row['state'] not in ('ready','cancelled','interrupted'):row.update(state='interrupted',interruption_reason='restart',message='Wallet Server restarted. Reconcile the existing setup locally on every Agent; start a new ceremony only after that.')
+                    if row['state'] not in ('ready','cancelled','interrupted'):row.update(state='interrupted',interruption_reason='restart',message='Wallaby Dashboard restarted. Reconcile the existing setup locally on every Agent; start a new ceremony only after that.')
                     self.recover_policy(h,row)
     def recover_policy(self,h,row):
         """Resume public approval delivery, never participation/key generation."""
-        reasons={'Wallet Server restarted. Reconcile the existing setup locally on every Agent; start a new ceremony only after that.':'restart',
+        reasons={'Wallaby Dashboard restarted. Reconcile the existing setup locally on every Agent; start a new ceremony only after that.':'restart',
                  'Agent reconnected during setup. Reconcile its pending ceremony locally before starting another.':'reconnect'}
         reason=row.get('interruption_reason') or reasons.get(row.get('message'))
         if row['state']!='interrupted' or reason not in ('restart','reconnect'):return False

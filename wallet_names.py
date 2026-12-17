@@ -24,7 +24,7 @@ def set_dashboard_name(record,label,user_id=None):
     old=dashboard_name(record)
     if old!=label:
         history=record.setdefault('dashboard_name_history',[])
-        if len(history)>=10000:raise ValueError('This wallet’s Wallet Server-name history is full.')
+        if len(history)>=10000:raise ValueError('This wallet’s Wallaby Dashboard-name history is full.')
         event={'old_name':old,'new_name':label,'changed_utc':datetime.now(timezone.utc).isoformat()}
         if user_id is not None:event['user_id']=user_id
         history.append(event)

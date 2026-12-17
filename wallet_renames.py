@@ -114,10 +114,10 @@ class RenameQueue:
         current=self.names(user,resource)
         if filename is not None:filename=name(filename)
         # Validate both fields before queueing any Agent work.
-        if not isinstance(label,str) or not label.strip() or len(label)>1000 or any(ord(c)<32 or ord(c)==127 for c in label):raise ValueError('Enter a Wallet Server name of 1–1,000 characters without control characters.')
+        if not isinstance(label,str) or not label.strip() or len(label)>1000 or any(ord(c)<32 or ord(c)==127 for c in label):raise ValueError('Enter a Wallaby Dashboard name of 1–1,000 characters without control characters.')
         from wallet_names import dashboard_name
         family=FamilyStore(self.config).snapshot();label=label.strip()
-        if label.casefold()=='bitaroo' or any(r['id']!=resource and dashboard_name(r).casefold()==label.casefold() for r in family['ownership']):raise ValueError('Wallet Server wallet names must be unique; Bitaroo is reserved.')
+        if label.casefold()=='bitaroo' or any(r['id']!=resource and dashboard_name(r).casefold()==label.casefold() for r in family['ownership']):raise ValueError('Wallaby Dashboard wallet names must be unique; Bitaroo is reserved.')
         queued=filename is not None and filename!=current['filename']
         if queued:self.create(user,resource,filename)
         if label!=current['dashboard_name']:FamilyStore(self.config).rename_dashboard(user,resource,label)

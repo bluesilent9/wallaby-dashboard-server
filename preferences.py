@@ -265,13 +265,13 @@ class FamilyStore:
             data.setdefault('bitaroo_addresses',{})[user_id]=clean
         return self.snapshot()
     def rename_dashboard(self,user_id,resource,label):
-        if not isinstance(label,str) or not label.strip() or len(label)>1000 or any(ord(c)<32 or ord(c)==127 for c in label):raise ValueError('Enter a Wallet Server name of 1–1,000 characters without control characters.')
+        if not isinstance(label,str) or not label.strip() or len(label)>1000 or any(ord(c)<32 or ord(c)==127 for c in label):raise ValueError('Enter a Wallaby Dashboard name of 1–1,000 characters without control characters.')
         label=label.strip()
         from wallet_names import dashboard_name
         with self.transaction() as data:
             row=next((r for r in data['ownership'] if r['id']==resource),None)
             if not row or row['kind']!='descriptor' or row.get('owner_id')!=user_id:raise ValueError('Select this wallet’s owner profile before renaming it.')
-            if label.casefold()=='bitaroo' or any(r['id']!=resource and dashboard_name(r).casefold()==label.casefold() for r in data['ownership']):raise ValueError('Wallet Server wallet names must be unique; Bitaroo is reserved.')
+            if label.casefold()=='bitaroo' or any(r['id']!=resource and dashboard_name(r).casefold()==label.casefold() for r in data['ownership']):raise ValueError('Wallaby Dashboard wallet names must be unique; Bitaroo is reserved.')
             __import__('wallet_names').set_dashboard_name(row,label,user_id)
         return self.snapshot()
 
@@ -320,7 +320,7 @@ def resolve_ownership(snapshot,inventory):
     if len(set(names))!=len(names) or 'bitaroo' in names:
         conflicts={n for n in names if names.count(n)>1 or n=='bitaroo'}
         details=['name='+result[i['id']]['name']+'; resource='+i['id']+'; original='+records[i['id']]['name'] for i in inventory if i['kind'] in ('descriptor','wallet','exchange') and result[i['id']]['name'].casefold() in conflicts]
-        raise MissingOwnership('Current wallet names conflict; give these resources distinct Wallet Server names in Wallets or Ownership. ['+' | '.join(details)+']')
+        raise MissingOwnership('Current wallet names conflict; give these resources distinct Wallaby Dashboard names in Wallets or Ownership. ['+' | '.join(details)+']')
     return result
 
 

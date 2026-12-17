@@ -36,14 +36,14 @@ def saved_pdf():
        'fees':{}}},'events':{}}
 
 class Reconciliation(TestCase):
-    def test_no_history_success_and_recent_funded_bootstrap(self):
+    def test_empty_history_and_funded_account_requires_overlap(self):
         delta,state,msg=reconcile({},fetch(),NOW)
         self.assertEqual((delta['bootstrap'],state),('empty','ok'))
         self.assertEqual(report_set(core,{**delta,'last_success':NOW.timestamp()}).close_bal[2026],0)
         p,state,_=reconcile({},fetch([old_trade()],[deposit()],aud='90',btc='.001'),NOW)
-        self.assertEqual((p['bootstrap'],state),('funded','ok'))
+        self.assertEqual((p,state),(None,'unverified'))
         safe,state,_=reconcile({},fetch([old_trade()],[deposit(when=T0-timedelta(hours=13))],aud='90',btc='.001'),NOW)
-        self.assertIsNone(safe);self.assertEqual(state,'gap')
+        self.assertIsNone(safe);self.assertEqual(state,'unverified')
     def test_recent_overlap_de_dupes_keeps_express_and_appends_once(self):
         saved=saved_pdf();new=old_trade(2,NOW)
         result=fetch([old_trade(),new],[deposit()],aud='70',btc='.003')
@@ -59,12 +59,13 @@ class Reconciliation(TestCase):
         self.assertEqual(str(report.close_bal[2026]),'0.003')
     def test_no_overlap_or_hidden_flow_is_not_silently_accepted(self):
         saved=saved_pdf();new=old_trade(2,NOW)
-        self.assertEqual(reconcile(saved,fetch([new],aud='70',btc='.003'),NOW)[:2],(None,'gap'))
-        self.assertEqual(reconcile(saved,fetch([old_trade(),new],[deposit()],aud='60',btc='.004'),NOW)[:2],(None,'gap'))
+        self.assertEqual(reconcile(saved,fetch([new],aud='70',btc='.003'),NOW)[:2],(None,'unverified'))
+        patch,status,_=reconcile(saved,fetch([old_trade(),new],[deposit()],aud='60',btc='.004'),NOW)
+        self.assertEqual(status,'ok');self.assertIn(new['id'],patch['events'])
     def test_never_assume_an_empty_incomplete_response(self):
         for override in ({'historical_funding':False},{'payment_activity':True},{'order_activity':True},{'balances':{'AUD':'.01','BTC':'0'}}):
             data=fetch()|override
-            self.assertEqual(reconcile({},data,NOW)[:2],(None,'gap'))
+            self.assertEqual(reconcile({},data,NOW)[:2],(None,'gap' if not data['historical_funding'] else 'unverified'))
     def test_only_fixed_read_only_calls_reused_once_for_fy_boundary(self):
         class Fixture(BitarooAPI):
             calls=[]
@@ -102,8 +103,17 @@ class NewBitarooHTTP(ClientsHTTP):
         self.assertFalse(result['accounts']['smsf']['configured'])
         self.assertNotIn(KEY,repr(result))
         self.assertFalse(self.call(self.bob,PATH)[1]['accounts']['personal']['configured'])
+        reveal={'kind':'personal','reveal_key':True}
+        self.assertEqual(self.call(self.alice,PATH,reveal),(200,{'api_key':KEY}))
+        self.assertEqual(self.call(self.bob,PATH,reveal),(200,{'api_key':None}))
+        self.assertEqual(self.call(self.alice,PATH,dict(reveal, user_id=self.bob_id))[0],400)
+        self.assertEqual(self.call(None,PATH,reveal)[0],403)
+        self.assertEqual(self.call(self.alice,PATH,reveal,headers={'Origin':'https://example.test'})[0],403)
+        self.assertNotIn(KEY,repr(self.call(self.alice,PATH)[1]))
+
         self.assertEqual(self.call(self.alice,PATH,{'kind':'personal','enabled':False})[1]['accounts']['personal']['status'],'disabled')
         self.assertFalse(self.call(self.alice,PATH,{'kind':'personal','api_key':''})[1]['accounts']['personal']['configured'])
+        self.assertEqual(self.call(self.alice,PATH,reveal),(200,{'api_key':None}))
         caps=self.call(self.alice,'/api/client/v1/capabilities')[1]
         self.assertEqual(caps.get('bitaroo_sync_version'),1)
         self.assertNotIn('bitaroo_login_vault_version',caps)

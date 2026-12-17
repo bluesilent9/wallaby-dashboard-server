@@ -78,9 +78,9 @@ class Transfers:
         row.update(state=p['status'],message=str(p.get('message',''))[:1000],finished_utc=self.hub.utc())
         self.refresh_nodes.add(node)
     def retry(self,transfer,confirmed):
-        raise ValueError('Manage wallet synchronisation on the receiving Agent. Wallet Server cannot create or retry a wallet transfer.')
+        raise ValueError('Manage wallet synchronisation on the receiving Agent. Wallaby Dashboard cannot create or retry a wallet transfer.')
     def refresh_reviews(self,identities,confirmed):
-        raise ValueError('Manage wallet synchronisation on the receiving Agent. Wallet Server cannot create wallet reviews.')
+        raise ValueError('Manage wallet synchronisation on the receiving Agent. Wallaby Dashboard cannot create wallet reviews.')
     def summaries(self,state,node):
         # Earlier outcomes remain in the profile; old Server queues have no
         # authority over current Agent-owned inventory or locally chosen work.

@@ -6,7 +6,6 @@ from storage import data_directory,storage_lock
 from unsigned_psbt import construct
 from signed_psbt import decode,utxos,validate_upload,combine
 from preferences import FamilyStore
-from bitaroo_freshness import statement_age
 
 class WorkflowStore:
     def __init__(self,config):
@@ -25,21 +24,21 @@ class WorkflowStore:
             data['archive_event_cursors']={u:rows for u,rows in data.get('archive_event_cursors',{}).items() if u in valid}
             data.pop('dismissed_bitaroo_warnings',None)
             self._write(data)
-    def sync_bitaroo_warnings(self,user,snapshot,local_date,zone,page):
-        from bitaroo_freshness import warnings
-        from statement_records import StatementRecords
-        snapshot=dict(snapshot,accepted_bitaroo_statements={**StatementRecords(self.config).dates(),**__import__('bitaroo_api_sync').LedgerStore(self.config).dates()})
-        pending=warnings(snapshot,local_date,zone);reading=page in ('balances','vaults','notifications')
+    def sync_bitaroo_warnings(self,user,pending,page):
+        reading=page in ('balances','vaults','notifications','ownership')
+        def identity(notice):
+            return notice.get('account_id'),notice.get('reason'),notice.get('year')
         with storage_lock(self.config):
-            state=self._read();before=json.dumps(state,sort_keys=True);rows=state['notices'].setdefault(user,[])
-            previous={n.get('account_id'):n for n in rows if n.get('kind')=='bitaroo_warning'}
+            state=self._read();before=copy.deepcopy(state);rows=state['notices'].setdefault(user,[])
+            previous={identity(n):n for n in rows if n.get('kind')=='bitaroo_warning'}
             rows[:]=[n for n in rows if n.get('kind')!='bitaroo_warning']
             for value in pending:
-                old=previous.get(value['account_id'])
-                same=old and old.get('statement_date')==value['statement_date'] and old.get('severity')==value['severity']
-                rows.append(dict(value,kind='bitaroo_warning',id=old['id'] if old else uuid.uuid4().hex,created_utc=old['created_utc'] if same else datetime.now(timezone.utc).isoformat(),read=reading or bool(same and old.get('read'))))
+                old=previous.get(identity(value))
+                rows.append(dict(value,kind='bitaroo_warning',id=old['id'] if old else uuid.uuid4().hex,
+                                 created_utc=old['created_utc'] if old else datetime.now(timezone.utc).isoformat(),
+                                 read=reading or bool(old and old.get('read'))))
             state.pop('dismissed_bitaroo_warnings',None)
-            if json.dumps(state,sort_keys=True)!=before:self._write(state)
+            if state!=before:self._write(state)
     def sync_run_warning(self,user,local_date,zone,page,snapshot=None):
         from run_freshness import warning,PAGES
         value=warning(self.config,snapshot if snapshot is not None else FamilyStore(self.config).snapshot(),local_date,zone)

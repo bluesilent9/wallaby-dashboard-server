@@ -1,4 +1,4 @@
-"""Verify a signed public wallet snapshot; Wallet Server is a courier, not identity authority."""
+"""Verify a signed public wallet snapshot; Wallaby Dashboard is a courier, not identity authority."""
 import base64,hashlib,json,re,subprocess,tempfile,time
 from pathlib import Path
 from descriptor_store import clean_wallet

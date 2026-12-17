@@ -56,7 +56,7 @@ def capabilities(value):
     return sorted(set(methods)&METHODS)
 
 def request(method,params,wallet):
-    if not isinstance(method,str) or method not in METHODS:raise ValueError('RPC method is not enabled for Wallet Server agents.')
+    if not isinstance(method,str) or method not in METHODS:raise ValueError('RPC method is not enabled for Wallaby Dashboard agents.')
     if not isinstance(params,(list,dict)):raise ValueError('RPC params must be an array or object.')
     params,size=clean_json(params,MAX_REQUEST_BYTES)
     if wallet is not None and (not isinstance(wallet,str) or len(wallet)>256 or any(ord(c)<32 for c in wallet)):raise ValueError('Invalid wallet name.')
@@ -204,7 +204,7 @@ class RPCBroker:
             while True:
                 row=self.rows.get(queued['id'])
                 if cancel is not None and cancel.is_set() and row and row['state'] in ('queued','delivered','running'):
-                    self._finish(row,'cancelled',{'code':'cancelled','message':'Wallet Server read workflow cancelled.'})
+                    self._finish(row,'cancelled',{'code':'cancelled','message':'Wallaby Dashboard read workflow cancelled.'})
                 state=self.status(queued['id'])
                 if state['state'] not in ('queued','delivered','running'):
                     if consume:
