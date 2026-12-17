@@ -7,10 +7,10 @@ After=network-online.target
 Type=simple
 User=wallaby-wallet-server
 Group=wallaby-wallet-server
-WorkingDirectory=/var/lib/wallaby-wallet-server
+WorkingDirectory=/var/lib/wallaby-dashboard-server
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/usr/bin/python3 /usr/lib/wallaby-wallet-server/launch_wallaby_wallet_server.py --no-browser --config /var/lib/wallaby-wallet-server/config.cfg --state-dir /var/cache/wallaby-wallet-server
+ExecStart=/usr/bin/python3 /usr/lib/wallaby-dashboard-server/launch_wallaby_wallet_server.py --no-browser --config /var/lib/wallaby-dashboard-server/config.cfg --state-dir /var/cache/wallaby-dashboard-server
 Restart=on-failure
 RestartSec=5
 UMask=0077
@@ -19,7 +19,7 @@ PrivateTmp=true
 PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/wallaby-wallet-server /var/cache/wallaby-wallet-server
+ReadWritePaths=/var/lib/wallaby-dashboard-server /var/cache/wallaby-dashboard-server
 
 [Install]
 WantedBy=multi-user.target

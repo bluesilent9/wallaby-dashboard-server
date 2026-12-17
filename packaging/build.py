@@ -4,14 +4,15 @@ from pathlib import Path
 import ast,hashlib,shutil,subprocess,sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from version import PACKAGE_VERSION as VERSION
-CONTROL=f'''Package: wallaby-wallet-server
+from version import PACKAGE_VERSION
+VERSION = PACKAGE_VERSION + "-1"
+CONTROL=f'''Package: wallaby-dashboard-server
 Version: {VERSION}
 Section: utils
 Priority: optional
 Architecture: all
-Conflicts: wallaby-dashboard
-Replaces: wallaby-dashboard
+Conflicts: wallaby-wallet-server, wallaby-dashboard
+Replaces: wallaby-wallet-server, wallaby-dashboard
 Maintainer: Wallaby Suite <347047153+bluesilent9@users.noreply.github.com>
 Depends: python3 (>= 3.11), python3-pypdf, python3-cryptography, python3-odf, tzdata, adduser, systemd, 7zip, openssh-client, nodejs (>= 18)
 Description: Wallaby Dashboard Server
@@ -22,7 +23,7 @@ def main():
     stage=ROOT/'build/package';dist=ROOT/'dist'
     if stage.exists():shutil.rmtree(stage)
     (stage/'DEBIAN').mkdir(parents=True);dist.mkdir(exist_ok=True)
-    app=stage/'usr/lib/wallaby-wallet-server';app.mkdir(parents=True)
+    app=stage/'usr/lib/wallaby-dashboard-server';app.mkdir(parents=True)
     for source in ROOT.iterdir():
         if source.is_file() and source.suffix in ('.py','.html','.txt','.md','.sh'):
             if source.suffix=='.py':ast.parse(source.read_text(),filename=str(source))
@@ -31,7 +32,7 @@ def main():
     (stage/'DEBIAN/control').write_text(CONTROL)
     for name in ('preinst','postinst','prerm','postrm'):
         target=stage/'DEBIAN'/name;shutil.copy2(ROOT/'packaging'/name,target);target.chmod(0o755)
-    unit=stage/'usr/lib/systemd/system/wallaby-wallet-server.service';unit.parent.mkdir(parents=True);shutil.copy2(ROOT/'packaging/wallaby-wallet-server.service',unit)
+    unit=stage/'usr/lib/systemd/system/wallaby-dashboard-server.service';unit.parent.mkdir(parents=True);shutil.copy2(ROOT/'packaging/wallaby-dashboard-server.service',unit)
     for path in app.rglob('*'):
         if path.is_file() and path.suffix in ('.cfg','.ods','.pdf','.csv','.psbt','.sqlite3','.log'):raise ValueError('Refusing to package runtime records: '+str(path))
     package=dist/f'wallaby-dashboard-server_{VERSION}_all.deb'

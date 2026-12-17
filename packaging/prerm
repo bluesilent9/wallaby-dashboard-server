@@ -1,5 +1,5 @@
 #!/bin/sh
 set -eu
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-    systemctl disable --now wallaby-wallet-server.service
+    systemctl disable --now wallaby-dashboard-server.service
 fi
