@@ -1,8 +1,8 @@
 """Dashboard release labels and wire compatibility sequence."""
 VERSION='1'
-BUILD=63
-CHANNEL='Development'
-LABEL='V1 Build 63'
+BUILD=62
+CHANNEL='Stable'
+LABEL='V1'
 BRAND='Wallaby Dashboard'
 PRODUCT='Wallaby Dashboard Server'
-PACKAGE_VERSION=f"{VERSION}.0.0~dev{BUILD}"
+PACKAGE_VERSION=f"{VERSION}.0.0"
