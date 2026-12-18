@@ -686,11 +686,11 @@ def create_server(state_dir,port=0,preferences_path=None,max_sessions=32,idle_se
                     state=sessions.nodes.card_snapshot();sessions.nodes.notifications(session.user_id,read=True,refresh=False)
                     return self.json(state)
                 if path=='/api/profile/save':
+                    if not getattr(session,'password_authenticated',False):
+                        return self.json({'error':'Sign in to save a Dashboard profile.'},403)
                     try:
                         if any(s.status in {'running','waiting'} for s in list(sessions.sessions.values())):raise ValueError('Finish or cancel active processes before saving a profile.')
-                        from profile_bitaroo_keys import password_header, BackupPassphraseRequired
-                        body=ProfileArchive(session.preferences_path).save(password_header(self.headers))
-                    except BackupPassphraseRequired as exc:return self.json({'error':str(exc),'code':'profile_passphrase_required'},428)
+                        body=ProfileArchive(session.preferences_path).save()
                     except (ValueError,OSError) as exc:return self.json({'error':str(exc)},400)
                     self.send_response(200);self.send_header('Content-Type','application/x-7z-compressed');self.send_header('Content-Disposition','attachment; filename="profile.7z"');self.send_header('Content-Length',str(len(body)));self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(body);return
                 if path=='/api/presence':

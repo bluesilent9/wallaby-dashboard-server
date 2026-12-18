@@ -80,9 +80,9 @@ The Bitcoin Core CSV and historical-wallet ODS upload workflows have been replac
 
 Terminal Activity is available only while a process is running or waiting for an answer, and is disabled in the sidebar while idle. Administration → Logs downloads the browser workspace's UTF-8 `Wallaby_Wallet_Server.log`, including earlier jobs/profile switches. Mempool refreshes on every visit, then every two minutes. Vaults remains the Ownership-gated **No Vaults Detected** placeholder. Remembered node identities survive profile save/load; live connections and RPC requests/results do not. Duplicate hostname/MAC notices remain red, non-dismissible, and clear when the conflict ends.
 
-### Wallet Server profile archives
+### Wallet Dashboard Profile
 
-**Save** creates a genuine `profile.7z`, using 7-Zip maximum compression (`-mx=9`). Install the system 7-Zip command for this feature; the other wallet server features do not require it. On Ubuntu/Kubuntu: `sudo apt install 7zip`. Windows/macOS can use an installed `7z` or `7zz` command on PATH.
+**Save** downloads `profile.7z` without a backup passphrase. User vaults stay encrypted as stored; other records, including reports and public wallet descriptors, are readable, so store the file privately. The archive includes any configured server-side read-only Bitaroo API keys without additional encryption. Restore a new archive containing those keys using Dashboard V2 Build 1 or later. Older archives with encrypted keys still need their original passphrase on **Load**. The download is a genuine 7z archive, using 7-Zip maximum compression (`-mx=9`). Install the system 7-Zip command for this feature; the other wallet server features do not require it. On Ubuntu/Kubuntu: `sudo apt install 7zip`. Windows/macOS can use an installed `7z` or `7zz` command on PATH.
 
 The archive contains `config.cfg`, `descriptors.cfg`, `data/` and `templates/`, where present. This preserves family users, ownership, source records, public descriptor history, saved personal CGT reports, shared templates, prepared PSBT workflows and notifications. Browser tokens, unsaved diagrams, activity logs, application code and disposable public network/price caches are excluded. Original uploaded source files outside the wallet server are never modified.
 

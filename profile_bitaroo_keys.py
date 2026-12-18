@@ -1,8 +1,7 @@
-"""Portable passphrase-encrypted copy of the Server's read-only exchange keys."""
+"""Portable read-only Bitaroo keys, with legacy encrypted restore support."""
 import base64
 import binascii
 import json
-import os
 import re
 
 from bitaroo_credentials import ACCOUNTS, BitarooStore, KEY_FORMAT, MAX_STORE
@@ -39,26 +38,25 @@ def derive(passphrase,salt):
     return Scrypt(salt=salt,length=32,n=2**16,r=8,p=1).derive(passphrase.encode('utf-8'))
 
 
-def seal(path,keys,active,server_id,passphrase):
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    if passphrase is None:
-        raise BackupPassphraseRequired('Set a backup passphrase to include the Bitaroo API keys.')
-    salt,nonce=os.urandom(16),os.urandom(12)
-    payload=json.dumps({'keys':keys,'active':active},separators=(',',':')).encode()
-    if len(payload)>MAX_STORE:
+def write_backup(path,keys,active):
+    blob=json.dumps({'version':2,'keys':keys,'active':active},separators=(',',':')).encode()
+    if len(blob)>MAX_STORE:
         raise ValueError('The Bitaroo key backup exceeds its size limit.')
-    cipher=AESGCM(derive(passphrase,salt)).encrypt(nonce,payload,CONTEXT+server_id.encode('ascii'))
-    encode=lambda data:base64.b64encode(data).decode('ascii')
-    path.write_text(json.dumps({'version':1,'salt':encode(salt),'nonce':encode(nonce),
-                                'ciphertext':encode(cipher)},separators=(',',':')),encoding='utf-8')
+    path.write_bytes(blob)
     path.chmod(0o600)
 
 
-def read_envelope(path):
+def read_backup(path):
     if path.stat().st_size>MAX_STORE*2:
         raise ValueError('The Bitaroo key backup exceeds its size limit.')
     envelope=json.loads(path.read_text(encoding='utf-8'))
-    if not isinstance(envelope,dict) or set(envelope)!={'version','salt','nonce','ciphertext'} or envelope['version']!=1:
+    if not isinstance(envelope,dict) or type(envelope.get('version')) is not int:
+        raise ValueError('Invalid Bitaroo key backup format.')
+    if envelope['version']==2:
+        if set(envelope)!={'version','keys','active'} or path.stat().st_size>MAX_STORE:
+            raise ValueError('Invalid Bitaroo key backup format.')
+        return {'keys':envelope['keys'],'active':envelope['active']}
+    if envelope['version']!=1 or set(envelope)!={'version','salt','nonce','ciphertext'}:
         raise ValueError('Invalid Bitaroo key backup format.')
     try:
         salt,nonce,cipher=(base64.b64decode(envelope[k],validate=True) for k in ('salt','nonce','ciphertext'))
@@ -70,15 +68,17 @@ def read_envelope(path):
 
 
 def stage_restore(stage,server_id,users,passphrase):
-    from cryptography.exceptions import InvalidTag
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    salt,nonce,cipher=read_envelope(stage/FILENAME)
-    key=derive(passphrase,salt)
-    try:
-        clear=AESGCM(key).decrypt(nonce,cipher,CONTEXT+server_id.encode('ascii'))
-        payload=json.loads(clear)
-    except (InvalidTag,UnicodeError,ValueError) as exc:
-        raise ValueError('Wrong Bitaroo backup passphrase or damaged key backup. No profile was replaced.') from exc
+    payload=read_backup(stage/FILENAME)
+    if isinstance(payload,tuple):
+        from cryptography.exceptions import InvalidTag
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        salt,nonce,cipher=payload
+        key=derive(passphrase,salt)
+        try:
+            clear=AESGCM(key).decrypt(nonce,cipher,CONTEXT+server_id.encode('ascii'))
+            payload=json.loads(clear)
+        except (InvalidTag,UnicodeError,ValueError) as exc:
+            raise ValueError('Wrong Bitaroo backup passphrase or damaged key backup. No profile was replaced.') from exc
     if not isinstance(payload,dict) or set(payload)!={'keys','active'} or not isinstance(payload['active'],list):
         raise ValueError('Invalid Bitaroo key backup payload.')
     keys=payload['keys']

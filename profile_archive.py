@@ -122,9 +122,9 @@ def validate(root):
         from password_auth import PasswordAuth, validate as validate_password_auth
         auth_state=validate_password_auth(PasswordAuth(cfg).read(),ids)
     if (root/BITAROO_BACKUP).exists():
-        from profile_bitaroo_keys import read_envelope
+        from profile_bitaroo_keys import read_backup
         if not auth_state:raise ValueError('Bitaroo backup keys require a Wallaby Dashboard identity.')
-        read_envelope(root/BITAROO_BACKUP)
+        read_backup(root/BITAROO_BACKUP)
     from desktop_transaction_draft import DIRECTORY, records as desktop_drafts
     desktop_drafts(root/'data'/DIRECTORY,
                    auth_state['server_id'] if auth_state else None,ids)
@@ -254,12 +254,12 @@ def portable_state(stage):
 
 class ProfileArchive:
     def __init__(self,config):self.config=Path(config).resolve()
-    def save(self,passphrase=None):
+    def save(self):
         with tempfile.TemporaryDirectory(prefix='.profile-save-',dir=self.config.parent) as folder:
             stage=Path(folder)/'contents';stage.mkdir(mode=0o700)
             from password_auth import PasswordAuth, auth_lock
             from bitaroo_credentials import BitarooStore
-            from profile_bitaroo_keys import seal
+            from profile_bitaroo_keys import write_backup
             auth=PasswordAuth(self.config)
             with auth_lock(auth.path),storage_lock(self.config),FamilyStore(self.config).transaction() as family:
                 identity=(auth.read() or {}).get('server_id')
@@ -271,7 +271,7 @@ class ProfileArchive:
                         accounts=LedgerStore(self.config).read()['accounts']
                         active=[key_for(uid,kind) for uid,slots in keys.items() for kind in slots
                                 if accounts.get(key_for(uid,kind),{}).get('activated')]
-                        seal(stage/BITAROO_BACKUP,keys,active,identity,passphrase)
+                        write_backup(stage/BITAROO_BACKUP,keys,active)
                 for name in ROOTS:
                     source=self.config if name=='config.cfg' else self.config.with_name(name)
                     if not source.exists():continue
