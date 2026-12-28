@@ -1,5 +1,7 @@
 # Wallaby Dashboard Server
 
+[Wallaby Dashboard Privacy Policy](https://bluesilent9.github.io/wallaby-suite/dashboard/privacy/)
+
 **Version 1 · Stable · Ubuntu or Kubuntu 26.04**
 
 Wallaby Dashboard is the headless Bitcoin Server for Wallaby Wallet Desktop. It manages wallets, vaults, transaction coordination and Australian CGT working papers. The Desktop handles the user interface, and signing retains independent local review.
